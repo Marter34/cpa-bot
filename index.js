@@ -28,7 +28,7 @@ const client = new Client({
 });
 
 const PREFIX = "!";
-const STAFF_ROLE = "YOUR_STAFF_ROLE_NAME";
+const STAFF_ROLE = "1554986440302133268";
 
 client.once("ready", () => {
     console.log(`${client.user.tag} is online.`);
@@ -211,7 +211,7 @@ client.on("messageReactionAdd", async (reaction, user) => {
             entityType: 3,
 
             description:
-                "Approved by High Command"
+                "Approved by Head Officer"
 
         });
 
