@@ -2,8 +2,7 @@ const {
     Client,
     GatewayIntentBits,
     EmbedBuilder,
-    PermissionsBitField,
-    ChannelType
+    PermissionsBitField
 } = require("discord.js");
 
 const express = require("express");
@@ -15,7 +14,7 @@ app.get("/", (req, res) => {
 });
 
 app.listen(process.env.PORT || 3000, () => {
-    console.log("Web service running.");
+    console.log("Web server running.");
 });
 
 const client = new Client({
@@ -29,12 +28,13 @@ const client = new Client({
 });
 
 const PREFIX = "!";
+const STAFF_ROLE = "YOUR_STAFF_ROLE_NAME";
 
 client.once("ready", () => {
     console.log(`${client.user.tag} is online.`);
 });
 
-client.on("messageCreate", async message => {
+client.on("messageCreate", async (message) => {
 
     if (message.author.bot) return;
     if (!message.content.startsWith(PREFIX)) return;
@@ -42,69 +42,73 @@ client.on("messageCreate", async message => {
     const args = message.content.slice(PREFIX.length).trim().split(/ +/);
     const command = args.shift().toLowerCase();
 
+    // ====================
     // INVASION REQUEST
+    // ====================
 
     if (command === "invasion") {
 
-        const date = args[0];
-        const time = args[1];
-        const server = args.slice(2).join(" ");
+        const timestamp = args[0];
+        const server = args.slice(1).join(" ");
 
-        if (!date || !time || !server) {
+        if (!timestamp || !server) {
             return message.reply(
-                "Usage: !invasion MM/DD/YYYY TIME SERVER"
+                "Usage: !invasion 1791586800 Blizzard"
             );
         }
 
         const embed = new EmbedBuilder()
-            .setTitle("⚔️ Invasion Request")
             .setColor("Red")
+            .setTitle("⚔️ Invasion Request")
             .addFields(
-                { name: "Requested By", value: `${message.author}` },
-                { name: "Date", value: date },
-                { name: "Time", value: time },
-                { name: "Server", value: server }
+                { name: "Requested By", value: `${message.author}`, inline: false },
+                { name: "Server", value: server, inline: true },
+                { name: "Time", value: `<t:${timestamp}:F>`, inline: true }
             );
 
-        const request = await message.channel.send({
+        const msg = await message.channel.send({
             embeds: [embed]
         });
 
-        await request.react("✅");
-        await request.react("❌");
+        await msg.react("✅");
+        await msg.react("❌");
     }
 
+    // ====================
     // BATTLE REQUEST
+    // ====================
 
     if (command === "battle") {
 
-        const date = args[0];
-        const time = args[1];
-        const opponent = args.slice(2).join(" ");
+        const timestamp = args[0];
+        const opponent = args.slice(1).join(" ");
 
-        if (!date || !time || !opponent) {
+        if (!timestamp || !opponent) {
             return message.reply(
-                "Usage: !battle MM/DD/YYYY TIME OPPONENT"
+                "Usage: !battle 1791586800 ACP"
             );
         }
 
         const embed = new EmbedBuilder()
-            .setTitle("🏆 Battle Request")
             .setColor("Blue")
+            .setTitle("🏆 Battle Request")
             .addFields(
-                { name: "Requested By", value: `${message.author}` },
-                { name: "Date", value: date },
-                { name: "Time", value: time },
-                { name: "Opponent", value: opponent }
+                { name: "Requested By", value: `${message.author}`, inline: false },
+                { name: "Opponent", value: opponent, inline: true },
+                { name: "Time", value: `<t:${timestamp}:F>`, inline: true }
             );
 
-        const request = await message.channel.send({
+        const msg = await message.channel.send({
             embeds: [embed]
         });
 
-        await request.react("✅");
-        await request.react("❌");
+        await msg.react("✅");
+        await msg.react("❌");
     }
+
+    // ====================
+    // WARN
+    // ====================
 
     if (command === "warn") {
 
@@ -112,18 +116,18 @@ client.on("messageCreate", async message => {
 
         if (!member) return;
 
-        const reason = args.slice(1).join(" ") || "No reason";
+        const reason = args.slice(1).join(" ") || "No reason provided";
 
         message.channel.send(
             `⚠️ ${member} warned.\nReason: ${reason}`
         );
     }
 
-    if (command === "kick") {
+    // ====================
+    // KICK
+    // ====================
 
-        if (!message.member.permissions.has(
-            PermissionsBitField.Flags.KickMembers
-        )) return;
+    if (command === "kick") {
 
         const member = message.mentions.members.first();
 
@@ -136,11 +140,11 @@ client.on("messageCreate", async message => {
         );
     }
 
-    if (command === "ban") {
+    // ====================
+    // BAN
+    // ====================
 
-        if (!message.member.permissions.has(
-            PermissionsBitField.Flags.BanMembers
-        )) return;
+    if (command === "ban") {
 
         const member = message.mentions.members.first();
 
@@ -153,6 +157,10 @@ client.on("messageCreate", async message => {
         );
     }
 
+    // ====================
+    // PROMOTE
+    // ====================
+
     if (command === "promote") {
 
         const member = message.mentions.members.first();
@@ -163,6 +171,10 @@ client.on("messageCreate", async message => {
             `📈 ${member} has been promoted.`
         );
     }
+
+    // ====================
+    // DEMOTE
+    // ====================
 
     if (command === "demote") {
 
@@ -176,58 +188,42 @@ client.on("messageCreate", async message => {
     }
 });
 
+// ====================
+// APPROVAL SYSTEM
+// ====================
+
 client.on("messageReactionAdd", async (reaction, user) => {
 
     if (user.bot) return;
 
-    if (reaction.emoji.name !== "✅") return;
-
-    const member = await reaction.message.guild.members.fetch(user.id);
-
-    if (!member.permissions.has(
-        PermissionsBitField.Flags.ManageEvents
-    )) return;
-
-    const embed = reaction.message.embeds[0];
-
-    if (!embed) return;
-
-    const title = embed.title;
-
-    if (
-        title !== "⚔️ Invasion Request" &&
-        title !== "🏆 Battle Request"
-    ) return;
-
-    try {
+ timestamp = Number(match[0]);
 
         await reaction.message.guild.scheduledEvents.create({
 
-            name: title === "⚔️ Invasion Request"
+            name: embed.title.includes("Invasion")
                 ? "CPA Invasion"
                 : "CPA Battle",
 
-            scheduledStartTime: new Date(
-                Date.now() + 3600000
-            ),
+            scheduledStartTime:
+                new Date(timestamp * 1000),
 
             privacyLevel: 2,
             entityType: 3,
 
             description:
-                "Approved by staff."
+                "Approved by High Command"
+
         });
 
         reaction.message.channel.send(
-            "✅ Event approved and created."
+            "✅ Request approved and event created."
         );
+    }
 
-    } catch (err) {
-
-        console.error(err);
+    if (reaction.emoji.name === "❌") {
 
         reaction.message.channel.send(
-            "❌ Couldn't create event. Check bot permissions."
+            "❌ Request denied."
         );
     }
 });
