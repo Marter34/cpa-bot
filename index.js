@@ -1,4 +1,4 @@
-const { 
+const {
     Client,
     GatewayIntentBits,
     EmbedBuilder,
@@ -7,28 +7,33 @@ const {
 
 const express = require("express");
 
+// Render Web Server
 const app = express();
 
 app.get("/", (req, res) => {
     res.send("CPA Bot Online");
 });
 
-app.listen(process.env.PORT || 3000);
+app.listen(process.env.PORT || 3000, () => {
+    console.log("Web server running.");
+});
 
+// Discord Bot
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
-        GatewayIntentBits.GuildMembers
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildMessageReactions
     ]
 });
 
 const PREFIX = "!";
-const STAFF_ROLE_ID = "PUT_ROLE_ID_HERE";
+const STAFF_ROLE_ID = "1554986440302133268";
 
 client.once("ready", () => {
-    console.log(`${client.user.tag} online`);
+    console.log(`${client.user.tag} is online!`);
 });
 
 client.on("messageCreate", async (message) => {
@@ -36,19 +41,20 @@ client.on("messageCreate", async (message) => {
     if (message.author.bot) return;
     if (!message.content.startsWith(PREFIX)) return;
 
-    const args = message.content.slice(PREFIX.length).split(/ +/);
+    const args = message.content.slice(PREFIX.length).trim().split(/ +/);
     const command = args.shift().toLowerCase();
 
     // INVASION
 
     if (command === "invasion") {
 
-        const timestamp = args[0];
-        const server = args.slice(1).join(" ");
+        const army = args[0];
+        const timestamp = args[1];
+        const server = args.slice(2).join(" ");
 
-        if (!timestamp || !server) {
+        if (!army || !timestamp || !server) {
             return message.reply(
-                "Usage: !invasion TIMESTAMP SERVER"
+                "Usage: !invasion ARMY TIMESTAMP SERVER"
             );
         }
 
@@ -56,38 +62,36 @@ client.on("messageCreate", async (message) => {
             .setColor("Red")
             .setTitle("⚔️ Invasion Request")
             .addFields(
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                },
-                {
-                    name: "Server",
-                    value: server
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                }
-            );
+                { name: "Army", value: army },
+                { name: "Server", value: server },
+                { name: "Time", value: `<t:${timestamp}:F>` },
+                { name: "Requested By", value: `${message.author}` }
+            )
+            .setTimestamp();
 
-        await message.channel.send({
-            content: `<@&${1554986440302133268}>`,
+        const msg = await message.channel.send({
+            content: `<@&${STAFF_ROLE_ID}>`,
+            allowedMentions: {
+                roles: [STAFF_ROLE_ID]
+            },
             embeds: [embed]
         });
 
-        return;
+        await msg.react("✅");
+        await msg.react("❌");
     }
 
     // BATTLE
 
     if (command === "battle") {
 
-        const timestamp = args[0];
-        const opponent = args.slice(1).join(" ");
+        const army = args[0];
+        const timestamp = args[1];
+        const opponent = args.slice(2).join(" ");
 
-        if (!timestamp || !opponent) {
+        if (!army || !timestamp || !opponent) {
             return message.reply(
-                "Usage: !battle TIMESTAMP OPPONENT"
+                "Usage: !battle ARMY TIMESTAMP OPPONENT"
             );
         }
 
@@ -95,122 +99,17 @@ client.on("messageCreate", async (message) => {
             .setColor("Blue")
             .setTitle("🏆 Battle Request")
             .addFields(
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                },
-                {
-                    name: "Opponent",
-                    value: opponent
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                }
-            );
+                { name: "Army", value: army },
+                { name: "Opponent", value: opponent },
+                { name: "Time", value: `<t:${timestamp}:F>` },
+                { name: "Requested By", value: `${message.author}` }
+            )
+            .setTimestamp();
 
-        await message.channel.send({
+        const msg = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
-            embeds: [embed]
-        });
-
-        return;
-    }
-
-    // WARN
-
-    if (command === "warn") {
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
-
-        const reason =
-            args.slice(1).join(" ") ||
-            "No reason provided";
-
-        message.channel.send(
-            `⚠️ ${member} warned.\nReason: ${reason}`
-        );
-    }
-
-    // KICK
-
-    if (command === "kick") {
-
-        if (
-            !message.member.permissions.has(
-                PermissionsBitField.Flags.KickMembers
-            )
-        ) return;
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) return;
-
-        await member.kick();
-
-        message.channel.send(
-            `👢 ${member.user.tag} kicked`
-        );
-    }
-
-    // BAN
-
-    if (command === "ban") {
-
-        if (
-            !message.member.permissions.has(
-                PermissionsBitField.Flags.BanMembers
-            )
-        ) return;
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) return;
-
-        await member.ban();
-
-        message.channel.send(
-            `🔨 ${member.user.tag} banned`
-        );
-    }
-
-    // PROMOTE
-
-    if (command === "promote") {
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) return;
-
-        message.channel.send(
-            `📈 ${member} promoted`
-        );
-    }
-
-    // DEMOTE
-
-    if (command === "demote") {
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) return;
-
-        message.channel.send(
-            `📉 ${member} demoted`
-        );
-    }
-
-});
-
-client.login(process.env.TOKEN);
+            allowedMentions: {
+                roles: [STAFF_ROLE_ID]
+            },
+            embeds: [
+                
