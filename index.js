@@ -328,22 +328,24 @@ client.on("messageCreate", async message => {
             embeds: [e]
         });
     }
-        if (command === "invasion" || command === "battle") {
+
+    if (command === "invasion" || command === "battle") {
         const army = args[0];
-        const time = args[1];
+        const timestamp = Number(args[1]);
         const target = args.slice(2).join(" ");
 
-        if (!army || !time || !target)
+        if (!army || !timestamp || !target)
             return message.reply(
-                `Usage: \`!${command} ARMY YYYY-MM-DDTHH:MM TARGET\``
+                `Usage: \`!${command} ARMY TIMESTAMP TARGET\``
             );
 
-        const date = new Date(time);
+        if (!Number.isInteger(timestamp))
+            return message.reply("❌ Invalid timestamp.");
 
-        if (isNaN(date.getTime()))
-            return message.reply(
-                "❌ Invalid date/time."
-            );
+        const date = new Date(timestamp * 1000);
+
+        if (date <= new Date())
+            return message.reply("❌ The event must be in the future.");
 
         const e = new EmbedBuilder()
             .setColor(command === "invasion" ? "#FF0000" : "#3498DB")
@@ -354,7 +356,7 @@ client.on("messageCreate", async message => {
             )
             .setDescription(
                 `**Army:** ${army}\n` +
-                `**Time:** <t:${Math.floor(date.getTime() / 1000)}:F>\n` +
+                `**Time:** <t:${timestamp}:F>\n` +
                 `**Target:** ${target}`
             )
             .setFooter({
@@ -371,6 +373,7 @@ client.on("messageCreate", async message => {
 
         return;
     }
+
     if (command === "promote" || command === "demote") {
 
         if (!message.member.permissions.has(
