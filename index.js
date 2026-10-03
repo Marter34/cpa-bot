@@ -179,7 +179,7 @@ client.on("messageCreate", async message => {
     if (command === "help") {
         const e = new EmbedBuilder()
             .setColor("#3498DB")
-            .setTitle("📖 CPA Bot Help")
+            .setTitle("📖 CP 24/7 Bot Help")
             .setDescription([
                 "**⚔️ Military**",
                 "`!invasion ARMY TIMESTAMP SERVER`",
