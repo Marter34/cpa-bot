@@ -45,13 +45,10 @@ const client = new Client({
 
 const PREFIX = "!";
 
-// Staff role
 const STAFF_ROLE_ID = "1554986440302133268";
 
-// IMPORTANT:
-// Replace this with the actual Discord Role ID
-// for the Editor in Chief role.
-const EDITOR_IN_CHIEF_ROLE_ID = "YOUR_EDITOR_IN_CHIEF_ROLE_ID";
+// Editor in Chief role
+const EDITOR_IN_CHIEF_ROLE_ID = "1554994344560164865";
 
 
 // ==============================
@@ -115,10 +112,6 @@ client.on("messageCreate", async message => {
     if (!message.content.startsWith(PREFIX)) return;
 
 
-    // ==============================
-    // COMMAND PARSING
-    // ==============================
-
     const args = message.content
         .slice(PREFIX.length)
         .trim()
@@ -140,7 +133,6 @@ client.on("messageCreate", async message => {
         const server = args.slice(2).join(" ");
 
         if (!army || !timestamp || !server) {
-
             return message.reply(
                 "Usage: `!invasion ARMY TIMESTAMP SERVER`"
             );
@@ -196,7 +188,6 @@ client.on("messageCreate", async message => {
         const opponent = args.slice(2).join(" ");
 
         if (!army || !timestamp || !opponent) {
-
             return message.reply(
                 "Usage: `!battle ARMY TIMESTAMP OPPONENT`"
             );
@@ -251,7 +242,6 @@ client.on("messageCreate", async message => {
             message.mentions.members.first();
 
         if (!member) {
-
             return message.reply(
                 "Mention a member."
             );
@@ -278,7 +268,6 @@ client.on("messageCreate", async message => {
                 PermissionsBitField.Flags.KickMembers
             )
         ) {
-
             return message.reply(
                 "❌ You do not have permission to kick members."
             );
@@ -288,7 +277,6 @@ client.on("messageCreate", async message => {
             message.mentions.members.first();
 
         if (!member) {
-
             return message.reply(
                 "Mention a member."
             );
@@ -324,7 +312,6 @@ client.on("messageCreate", async message => {
                 PermissionsBitField.Flags.BanMembers
             )
         ) {
-
             return message.reply(
                 "❌ You do not have permission to ban members."
             );
@@ -334,7 +321,6 @@ client.on("messageCreate", async message => {
             message.mentions.members.first();
 
         if (!member) {
-
             return message.reply(
                 "Mention a member."
             );
@@ -369,7 +355,6 @@ client.on("messageCreate", async message => {
             message.mentions.members.first();
 
         if (!member) {
-
             return message.reply(
                 "Mention a member."
             );
@@ -391,7 +376,6 @@ client.on("messageCreate", async message => {
             message.mentions.members.first();
 
         if (!member) {
-
             return message.reply(
                 "Mention a member."
             );
@@ -409,13 +393,12 @@ client.on("messageCreate", async message => {
 
     if (command === "news") {
 
-        // Check Editor in Chief role
+        // Only Editor in Chief can publish news
         if (
             !message.member.roles.cache.has(
-                1554994344560164865
+                EDITOR_IN_CHIEF_ROLE_ID
             )
         ) {
-
             return message.reply(
                 "📰 Only the **Editor in Chief** can publish news reports."
             );
@@ -423,33 +406,30 @@ client.on("messageCreate", async message => {
 
 
         /*
-            NEWS FORMAT
+            Usage:
 
             !news HEADLINE | REPORT
 
             Example:
 
-            !news CPA Announces New Alliance | The CPA has officially announced a new alliance with XYZ.
+            !news CPA Announces New Alliance | The CPA has officially announced a new alliance.
         */
 
         const input =
             args.join(" ");
 
         if (!input) {
-
             return message.reply(
                 "📰 Usage:\n`!news HEADLINE | REPORT`"
             );
         }
 
 
-        // Split headline and report
         const parts =
             input.split("|");
 
 
         if (parts.length < 2) {
-
             return message.reply(
                 "❌ You must separate the headline and report using `|`.\n\n" +
                 "Example:\n" +
@@ -469,37 +449,31 @@ client.on("messageCreate", async message => {
 
 
         if (!title || !report) {
-
             return message.reply(
                 "❌ You must provide both a headline and a report."
             );
         }
 
 
-        // Create news embed
+        // Create the news report
         const newsEmbed =
             new EmbedBuilder()
-
                 .setColor("DarkBlue")
-
                 .setTitle(`📰 ${title}`)
-
                 .setDescription(report)
-
-                .addFields({
-                    name: "Reporter",
-                    value: `${message.author}`,
-                    inline: true
-                })
-
-                .addFields({
-                    name: "Position",
-                    value: "Editor in Chief",
-                    inline: true
-                })
-
+                .addFields(
+                    {
+                        name: "Reporter",
+                        value: `${message.author}`,
+                        inline: true
+                    },
+                    {
+                        name: "Position",
+                        value: "Editor in Chief",
+                        inline: true
+                    }
+                )
                 .setTimestamp()
-
                 .setFooter({
                     text: "CPA News"
                 });
@@ -511,7 +485,7 @@ client.on("messageCreate", async message => {
         });
 
 
-        // Delete the command message
+        // Delete the original !news command
         await message.delete().catch(() => {});
 
         return;
@@ -530,7 +504,6 @@ client.on(
 
         if (user.bot) return;
 
-
         if (
             reaction.emoji.name !== "✅" &&
             reaction.emoji.name !== "❌"
@@ -538,16 +511,15 @@ client.on(
             return;
         }
 
-
         const guild =
             reaction.message.guild;
 
         if (!guild) return;
 
-
         const member =
-            await guild.members
-                .fetch(user.id);
+            await guild.members.fetch(
+                user.id
+            );
 
 
         // Only staff can approve/deny
