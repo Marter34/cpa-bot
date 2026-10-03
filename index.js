@@ -9,6 +9,11 @@ const {
 const express = require("express");
 const fs = require("fs");
 
+
+// =============================
+// WEB SERVER
+// =============================
+
 const app = express();
 
 app.get("/", (req, res) => {
@@ -19,6 +24,11 @@ app.listen(process.env.PORT || 3000, () => {
     console.log("Web server online.");
 });
 
+
+// =============================
+// DISCORD CLIENT
+// =============================
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -28,6 +38,11 @@ const client = new Client({
         GatewayIntentBits.GuildMessageReactions
     ]
 });
+
+
+// =============================
+// CONFIGURATION
+// =============================
 
 const PREFIX = "!";
 
@@ -40,8 +55,11 @@ const STAFF_ROLE_ID =
 const EDITOR_ROLE_ID =
     "1554994344560164865";
 
-const MAP_FILE = "./mapData.json";
-const ARMY_FILE = "./armyData.json";
+const MAP_FILE =
+    "./mapData.json";
+
+const ARMY_FILE =
+    "./armyData.json";
 const SERVERS = [
     "Frosty Falls",
     "Penguin Peak",
@@ -72,15 +90,33 @@ const SERVERS = [
 
 let mapData = {};
 
+
+// =============================
+// LOAD MAP DATA
+// =============================
+
 if (fs.existsSync(MAP_FILE)) {
     try {
         mapData = JSON.parse(
-            fs.readFileSync(MAP_FILE, "utf8")
+            fs.readFileSync(
+                MAP_FILE,
+                "utf8"
+            )
         );
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not load mapData.json:",
+            error
+        );
+
         mapData = {};
     }
 }
+
+
+// =============================
+// INITIALIZE SERVERS
+// =============================
 
 for (const server of SERVERS) {
     if (!mapData[server]) {
@@ -88,12 +124,26 @@ for (const server of SERVERS) {
     }
 }
 
+
+// =============================
+// SAVE MAP
+// =============================
+
 function saveMap() {
     fs.writeFileSync(
         MAP_FILE,
-        JSON.stringify(mapData, null, 2)
+        JSON.stringify(
+            mapData,
+            null,
+            2
+        )
     );
 }
+
+
+// =============================
+// FIND SERVER
+// =============================
 
 function findServer(name) {
     return SERVERS.find(
@@ -104,22 +154,49 @@ function findServer(name) {
 }
 let armies = {};
 
+
+// =============================
+// LOAD ARMY DATA
+// =============================
+
 if (fs.existsSync(ARMY_FILE)) {
     try {
         armies = JSON.parse(
-            fs.readFileSync(ARMY_FILE, "utf8")
+            fs.readFileSync(
+                ARMY_FILE,
+                "utf8"
+            )
         );
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not load armyData.json:",
+            error
+        );
+
         armies = {};
     }
 }
 
+
+// =============================
+// SAVE ARMIES
+// =============================
+
 function saveArmies() {
     fs.writeFileSync(
         ARMY_FILE,
-        JSON.stringify(armies, null, 2)
+        JSON.stringify(
+            armies,
+            null,
+            2
+        )
     );
 }
+
+
+// =============================
+// FIND ARMY
+// =============================
 
 function findArmy(name) {
     return Object.keys(armies).find(
@@ -129,26 +206,42 @@ function findArmy(name) {
     );
 }
 
+
+// =============================
+// HEAD OFFICER CHECK
+// =============================
+
 function isHeadOfficer(member) {
     return member.roles.cache.has(
         HEAD_OFFICER_ROLE_ID
     );
 }
+// =============================
+// BOT READY
+// =============================
 
 client.once("ready", () => {
+
     console.log(
         `${client.user.tag} is online!`
     );
 
     updatePresence();
 
+    // Update the bot status every hour
     setInterval(
         updatePresence,
-        3600000
+        60 * 60 * 1000
     );
 });
 
+
+// =============================
+// BOT STATUS
+// =============================
+
 function updatePresence() {
+
     const now = new Date();
 
     let halloween = new Date(
@@ -157,6 +250,8 @@ function updatePresence() {
         31
     );
 
+    // If Halloween has already passed,
+    // use Halloween next year.
     if (now > halloween) {
         halloween = new Date(
             now.getFullYear() + 1,
@@ -165,8 +260,12 @@ function updatePresence() {
         );
     }
 
+    const milliseconds =
+        halloween.getTime() -
+        now.getTime();
+
     const days = Math.ceil(
-        (halloween - now) / 86400000
+        milliseconds / 86400000
     );
 
     client.user.setActivity(
@@ -176,666 +275,459 @@ function updatePresence() {
         }
     );
 }
-client.on(
-    "messageCreate",
-    async message => {
+client.on("messageCreate", async message => {
+    if (message.author.bot) return;
+    if (!message.content.startsWith(PREFIX)) return;
 
-        if (message.author.bot) {
-            return;
-        }
+    const parts = message.content
+        .slice(PREFIX.length)
+        .trim()
+        .split(/\s+/);
 
-        if (!message.content.startsWith(PREFIX)) {
-            return;
-        }
+    const command = parts.shift().toLowerCase();
+    const args = parts;
 
-        const text = message.content
-            .slice(PREFIX.length)
-            .trim();
-
-        const parts = text.split(/\s+/);
-
-        const command = parts
-            .shift()
-            .toLowerCase();
-
-        const args = parts;
-
-        if (command === "help") {
-
-            const embed = new EmbedBuilder()
-                .setColor("#3498DB")
-                .setTitle("📖 CPA Bot Help")
-                .setDescription(
-                    "Here are all of the commands currently available."
-                )
-                .addFields(
-                    {
-                        name: "⚔️ Military Commands",
-                        value:
-                            "`!invasion ARMY TIME SERVER`\n" +
-                            "Create an invasion notice.\n\n" +
-                            "`!battle ARMY TIME OPPONENT`\n" +
-                            "Create a battle notice."
-                    },
-                    {
-                        name: "🛡️ Moderation Commands",
-                        value:
-                            "`!warn @member reason`\n" +
-                            "Warn a member.\n\n" +
-                            "`!kick @member`\n" +
-                            "Kick a member.\n\n" +
-                            "`!ban @member`\n" +
-                            "Ban a member."
-                    },
-                    {
-                        name: "👮 Staff Commands",
-                        value:
-                            "`!promote @member`\n" +
-                            "Promote a member.\n\n" +
-                            "`!demote @member`\n" +
-                            "Demote a member."
-                    }
-                )
-                .setFooter({
-                    text: "CPA Bot • Prefix: !"
-                })
-                .setTimestamp();
-
-            return message.channel.send({
-                embeds: [embed]
-            });
-        }
-        if (
-            command === "help"
-        ) {
-            // Help command continues from Part 4.
-        }
-
-        if (command === "invasion") {
-
-            const army = args[0];
-            const time = args[1];
-            const server = args.slice(2).join(" ");
-
-            if (!army || !time || !server) {
-                return message.reply(
-                    "Usage: `!invasion ARMY TIME SERVER`"
-                );
-            }
-
-            const embed = new EmbedBuilder()
-                .setColor("#FF0000")
-                .setTitle("⚔️ Invasion Notice")
-                .setDescription(
-                    `**Army:** ${army}\n` +
-                    `**Time:** ${time}\n` +
-                    `**Target:** ${server}`
-                )
-                .setTimestamp();
-
-            const sent = await message.channel.send({
-                content: `<@&${STAFF_ROLE_ID}>`,
-                embeds: [embed]
+    if (command === "help") {
+        const e = new EmbedBuilder()
+            .setColor("#3498DB")
+            .setTitle("📖 CPA Bot Help")
+            .setDescription(
+                [
+                    "**⚔️ Military**",
+                    "`!invasion ARMY TIME SERVER`",
+                    "`!battle ARMY TIME OPPONENT`",
+                    "",
+                    "**🛡️ Moderation**",
+                    "`!warn @member reason`",
+                    "`!kick @member`",
+                    "`!ban @member`",
+                    "",
+                    "**👮 Staff**",
+                    "`!promote @member ROLE | ROLE`",
+                    "`!demote @member ROLE | ROLE`",
+                    "",
+                    "**📰 News**",
+                    "`!news HEADLINE | ARTICLE | AUTHOR | LINK`",
+                    "",
+                    "**🌎 Map**",
+                    "`!map`",
+                    "`!land add SERVER | ARMY`",
+                    "`!land remove SERVER`",
+                    "",
+                    "**🏴 Armies**",
+                    "`!army register NAME | #HEX | LINK | LEADERS`",
+                    "`!army remove NAME`",
+                    "`!armies`"
+                ].join("\n")
+            )
+            .setFooter({
+                text: "CPA Bot • Prefix: !"
             });
 
-            await sent.react("✅");
-            await sent.react("❌");
+        return message.channel.send({
+            embeds: [e]
+        });
+    }
+    if (command === "invasion") {
+        const army = args[0];
+        const time = args[1];
+        const server = args.slice(2).join(" ");
 
-            return;
-        }
-
-        if (command === "battle") {
-
-            const army = args[0];
-            const time = args[1];
-            const opponent =
-                args.slice(2).join(" ");
-
-            if (!army || !time || !opponent) {
-                return message.reply(
-                    "Usage: `!battle ARMY TIME OPPONENT`"
-                );
-            }
-
-            const embed = new EmbedBuilder()
-                .setColor("#3498DB")
-                .setTitle("⚔️ Battle Notice")
-                .setDescription(
-                    `**Army:** ${army}\n` +
-                    `**Time:** ${time}\n` +
-                    `**Opponent:** ${opponent}`
-                )
-                .setTimestamp();
-
-            const sent = await message.channel.send({
-                content: `<@&${STAFF_ROLE_ID}>`,
-                embeds: [embed]
-            });
-
-            await sent.react("✅");
-            await sent.react("❌");
-
-            return;
-        }
-        if (command === "warn") {
-
-            if (
-                !message.member.permissions.has(
-                    PermissionsBitField.Flags.ModerateMembers
-                )
-            ) {
-                return message.reply(
-                    "❌ You do not have permission to warn members."
-                );
-            }
-
-            const member =
-                message.mentions.members.first();
-
-            const reason =
-                args.slice(1).join(" ") ||
-                "No reason provided.";
-
-            if (!member) {
-                return message.reply(
-                    "Usage: `!warn @member reason`"
-                );
-            }
-
-            return message.channel.send(
-                `⚠️ ${member} has been warned.\nReason: ${reason}`
+        if (!army || !time || !server)
+            return message.reply(
+                "Usage: `!invasion ARMY TIME SERVER`"
             );
-        }
 
-        if (command === "kick") {
-
-            if (
-                !message.member.permissions.has(
-                    PermissionsBitField.Flags.KickMembers
-                )
-            ) {
-                return message.reply(
-                    "❌ You do not have permission to kick members."
-                );
-            }
-
-            const member =
-                message.mentions.members.first();
-
-            if (!member) {
-                return message.reply(
-                    "Usage: `!kick @member`"
-                );
-            }
-
-            await member.kick();
-
-            return message.channel.send(
-                `👢 ${member.user.tag} was kicked.`
+        const e = new EmbedBuilder()
+            .setColor("#FF0000")
+            .setTitle("⚔️ Invasion Notice")
+            .setDescription(
+                `**Army:** ${army}\n` +
+                `**Time:** ${time}\n` +
+                `**Target:** ${server}`
             );
-        }
 
-        if (command === "ban") {
+        const msg = await message.channel.send({
+            content: `<@&${STAFF_ROLE_ID}>`,
+            embeds: [e]
+        });
 
-            if (
-                !message.member.permissions.has(
-                    PermissionsBitField.Flags.BanMembers
-                )
-            ) {
-                return message.reply(
-                    "❌ You do not have permission to ban members."
-                );
-            }
+        await msg.react("✅");
+        await msg.react("❌");
+        return;
+    }
 
-            const member =
-                message.mentions.members.first();
+    if (command === "battle") {
+        const army = args[0];
+        const time = args[1];
+        const opponent = args.slice(2).join(" ");
 
-            if (!member) {
-                return message.reply(
-                    "Usage: `!ban @member`"
-                );
-            }
-
-            await member.ban();
-
-            return message.channel.send(
-                `🔨 ${member.user.tag} was banned.`
+        if (!army || !time || !opponent)
+            return message.reply(
+                "Usage: `!battle ARMY TIME OPPONENT`"
             );
-        }
 
-        if (command === "promote") {
-
-            const member =
-                message.mentions.members.first();
-
-            if (!member) {
-                return message.reply(
-                    "Usage: `!promote @member`"
-                );
-            }
-
-            return message.channel.send(
-                `⬆️ ${member} promoted.`
+        const e = new EmbedBuilder()
+            .setColor("#3498DB")
+            .setTitle("⚔️ Battle Notice")
+            .setDescription(
+                `**Army:** ${army}\n` +
+                `**Time:** ${time}\n` +
+                `**Opponent:** ${opponent}`
             );
-        }
 
-        if (command === "demote") {
+        const msg = await message.channel.send({
+            content: `<@&${STAFF_ROLE_ID}>`,
+            embeds: [e]
+        });
 
-            const member =
-                message.mentions.members.first();
+        await msg.react("✅");
+        await msg.react("❌");
+        return;
+    }
 
-            if (!member) {
-                return message.reply(
-                    "Usage: `!demote @member`"
-                );
-            }
+    if (command === "warn") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.ModerateMembers
+        ))
+            return message.reply("❌ No permission.");
 
-            return message.channel.send(
-                `⬇️ ${member} demoted.`
+        const member = message.mentions.members.first();
+        const reason = args.slice(1).join(" ") || "No reason.";
+
+        if (!member)
+            return message.reply(
+                "Usage: `!warn @member reason`"
             );
-        }
-        if (command === "news") {
 
-            if (
-                !message.member.roles.cache.has(
-                    EDITOR_ROLE_ID
-                )
-            ) {
-                return message.reply(
-                    "❌ You do not have permission to publish news."
-                );
-            }
+        return message.channel.send(
+            `⚠️ ${member} warned.\nReason: ${reason}`
+        );
+    }
 
-            const data =
-                args.join(" ").split("|");
+    if (command === "kick") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.KickMembers
+        ))
+            return message.reply("❌ No permission.");
 
-            const headline =
-                data[0]?.trim();
+        const member = message.mentions.members.first();
 
-            const article =
-                data[1]?.trim();
+        if (!member)
+            return message.reply(
+                "Usage: `!kick @member`"
+            );
 
-            const author =
-                data[2]?.trim();
+        await member.kick();
 
-            const link =
-                data[3]?.trim();
+        return message.channel.send(
+            `👢 ${member.user.tag} was kicked.`
+        );
+    }
 
-            if (!headline || !article || !author) {
-                return message.reply(
-                    "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
-                );
-            }
+    if (command === "ban") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.BanMembers
+        ))
+            return message.reply("❌ No permission.");
 
-            const embed =
-                new EmbedBuilder()
-                    .setColor("#3498DB")
-                    .setTitle(headline)
-                    .setDescription(article)
-                    .setAuthor({
-                        name: author
-                    })
-                    .setTimestamp();
+        const member = message.mentions.members.first();
 
-            if (link && link.startsWith("http")) {
-                embed.setURL(link);
-            }
+        if (!member)
+            return message.reply(
+                "Usage: `!ban @member`"
+            );
 
-            await message.channel.send({
-                embeds: [embed]
-            });
+        await member.ban();
 
-            await message.delete().catch(() => {});
+        return message.channel.send(
+            `🔨 ${member.user.tag} was banned.`
+        );
+    }
+    // =============================
+    // PROMOTE
+    // =============================
 
-            return;
-        }
+    if (command === "promote") {
 
-        if (command === "map") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.ManageRoles
+        ))
+            return message.reply("❌ No permission.");
 
-            const embed =
-                new EmbedBuilder()
-                    .setColor("#3498DB")
-                    .setTitle("🌎 CP 24/7 World Map");
+        const member =
+            message.mentions.members.first();
 
-            let fieldText = "";
+        const data =
+            args.slice(1)
+                .join(" ")
+                .split("|")
+                .map(x => x.trim());
 
-            for (const server of SERVERS) {
+        if (!member || !data[0] || !data[1])
+            return message.reply(
+                "Usage: `!promote @member NEW ROLE | OLD ROLE`"
+            );
 
-                const line =
-                    `**${server}** — ${mapData[server]}\n`;
+        const newRole =
+            message.guild.roles.cache.find(
+                r => r.name.toLowerCase() ===
+                    data[0].toLowerCase()
+            );
 
-                if (
-                    fieldText.length +
-                    line.length > 1000
-                ) {
-                    embed.addFields({
-                        name: "Territories",
-                        value: fieldText
-                    });
+        const oldRole =
+            message.guild.roles.cache.find(
+                r => r.name.toLowerCase() ===
+                    data[1].toLowerCase()
+            );
 
-                    fieldText = "";
-                }
+        if (!newRole)
+            return message.reply(
+                `❌ Role **${data[0]}** not found.`
+            );
 
-                fieldText += line;
-            }
+        if (!oldRole)
+            return message.reply(
+                `❌ Role **${data[1]}** not found.`
+            );
 
-            if (fieldText) {
-                embed.addFields({
+        await member.roles.add(newRole);
+        await member.roles.remove(oldRole);
+
+        return message.channel.send(
+            `⬆️ ${member} promoted to **${newRole.name}**.`
+        );
+    }
+
+
+    // =============================
+    // DEMOTE
+    // =============================
+
+    if (command === "demote") {
+
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.ManageRoles
+        ))
+            return message.reply("❌ No permission.");
+
+        const member =
+            message.mentions.members.first();
+
+        const data =
+            args.slice(1)
+                .join(" ")
+                .split("|")
+                .map(x => x.trim());
+
+        if (!member || !data[0] || !data[1])
+            return message.reply(
+                "Usage: `!demote @member NEW ROLE | OLD ROLE`"
+            );
+
+        const newRole =
+            message.guild.roles.cache.find(
+                r => r.name.toLowerCase() ===
+                    data[0].toLowerCase()
+            );
+
+        const oldRole =
+            message.guild.roles.cache.find(
+                r => r.name.toLowerCase() ===
+                    data[1].toLowerCase()
+            );
+
+        if (!newRole)
+            return message.reply(
+                `❌ Role **${data[0]}** not found.`
+            );
+
+        if (!oldRole)
+            return message.reply(
+                `❌ Role **${data[1]}** not found.`
+            );
+
+        await member.roles.add(newRole);
+        await member.roles.remove(oldRole);
+
+        return message.channel.send(
+            `⬇️ ${member} demoted to **${newRole.name}**.`
+        );
+    }
+    if (command === "news") {
+
+        if (!message.member.roles.cache.has(EDITOR_ROLE_ID))
+            return message.reply("❌ No permission.");
+
+        const d = args.join(" ").split("|").map(x => x.trim());
+
+        if (!d[0] || !d[1] || !d[2])
+            return message.reply(
+                "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
+            );
+
+        const e = new EmbedBuilder()
+            .setColor("#3498DB")
+            .setTitle(d[0])
+            .setDescription(d[1])
+            .setAuthor({ name: d[2] })
+            .setTimestamp();
+
+        if (d[3] && d[3].startsWith("http"))
+            e.setURL(d[3]);
+
+        await message.channel.send({ embeds: [e] });
+        await message.delete().catch(() => {});
+        return;
+    }
+
+
+    if (command === "map") {
+
+        const e = new EmbedBuilder()
+            .setColor("#3498DB")
+            .setTitle("🌎 CP 24/7 World Map");
+
+        let text = "";
+
+        for (const server of SERVERS) {
+            const line =
+                `**${server}** — ${mapData[server]}\n`;
+
+            if (text.length + line.length > 1000) {
+                e.addFields({
                     name: "Territories",
-                    value: fieldText
+                    value: text
                 });
+                text = "";
             }
 
-            return message.channel.send({
-                embeds: [embed]
-            });
+            text += line;
         }
 
-        if (command === "land") {
-
-            if (!isHeadOfficer(message.member)) {
-                return message.reply(
-                    "❌ Only Head Officers can manage territories."
-                );
-            }
-
-            const action = args[0];
-
-            if (action === "add") {
-
-                const data =
-                    args.slice(1)
-                        .join(" ")
-                        .split("|");
-
-                const server =
-                    data[0]?.trim();
-
-                const army =
-                    data[1]?.trim();
-
-                const realServer =
-                    findServer(server);
-
-                if (!realServer) {
-                    return message.reply(
-                        "❌ That server does not exist."
-                    );
-                }
-
-                if (!army) {
-                    return message.reply(
-                        "Usage: `!land add SERVER | ARMY`"
-                    );
-                }
-
-                mapData[realServer] = army;
-
-                saveMap();
-
-                return message.channel.send(
-                    `🏴 **${army}** has captured **${realServer}**!`
-                );
-            }
-
-            if (action === "remove") {
-
-                const server =
-                    args.slice(1).join(" ");
-
-                const realServer =
-                    findServer(server);
-
-                if (!realServer) {
-                    return message.reply(
-                        "❌ That server does not exist."
-                    );
-                }
-
-                mapData[realServer] =
-                    "Freeland";
-
-                saveMap();
-
-                return message.channel.send(
-                    `🏳️ **${realServer}** has been returned to Freeland.`
-                );
-            }
-        }
-        if (
-            command === "army" &&
-            args[0] === "register"
-        ) {
-
-            if (!isHeadOfficer(message.member)) {
-                return message.reply(
-                    "❌ Only Head Officers can register armies."
-                );
-            }
-
-            const data =
-                args.slice(1)
-                    .join(" ")
-                    .split("|")
-                    .map(x => x.trim());
-
-            if (data.length < 4) {
-                return message.reply(
-                    "Usage: `!army register Army Name | #HEX | Discord Link | Leaders`"
-                );
-            }
-
-            const name = data[0];
-            const hex = data[1];
-            const discord = data[2];
-            const leaders = data[3];
-
-            if (findArmy(name)) {
-                return message.reply(
-                    "❌ That army is already registered."
-                );
-            }
-
-            if (!/^#[0-9A-Fa-f]{6}$/.test(hex)) {
-                return message.reply(
-                    "❌ Invalid HEX color."
-                );
-            }
-
-            if (!discord.startsWith("http")) {
-                return message.reply(
-                    "❌ The Discord link must start with `http`."
-                );
-            }
-
-            armies[name] = {
-                hex,
-                discord,
-                leaders,
-                registeredBy:
-                    message.author.tag,
-                registeredAt:
-                    new Date().toISOString()
-            };
-
-            saveArmies();
-
-            return message.channel.send({
-                embeds: [
-                    new EmbedBuilder()
-                        .setColor(hex)
-                        .setTitle("🏴 Army Registered")
-                        .setDescription(
-                            `**${name}** has been registered.`
-                        )
-                        .addFields(
-                            {
-                                name: "Leaders",
-                                value: leaders
-                            },
-                            {
-                                name: "Discord",
-                                value: discord
-                            }
-                        )
-                        .setTimestamp()
-                ]
-            });
-        }
-
-        if (
-            command === "army" &&
-            args[0] === "remove"
-        ) {
-
-            if (!isHeadOfficer(message.member)) {
-                return message.reply(
-                    "❌ Only Head Officers can remove armies."
-                );
-            }
-
-            const name =
-                args.slice(1).join(" ");
-
-            const army =
-                findArmy(name);
-
-            if (!army) {
-                return message.reply(
-                    "❌ Army not found."
-                );
-            }
-
-            delete armies[army];
-
-            saveArmies();
-
-            return message.channel.send(
-                `🗑️ **${army}** has been removed from the army registry.`
-            );
-        }
-
-        if (command === "armies") {
-
-            const embed =
-                new EmbedBuilder()
-                    .setColor("#3498DB")
-                    .setTitle("🏴 Registered Armies");
-
-            let text = "";
-
-            for (const name of Object.keys(armies)) {
-
-                const army = armies[name];
-
-                const line =
-                    `**${name}**\n` +
-                    `Leaders: ${army.leaders}\n` +
-                    `Discord: ${army.discord}\n\n`;
-
-                if (
-                    text.length +
-                    line.length > 1000
-                ) {
-                    embed.addFields({
-                        name: "Armies",
-                        value: text
-                    });
-
-                    text = "";
-                }
-
-                text += line;
-            }
-
-            if (!text) {
-                text = "No armies are currently registered.";
-            }
-
-            embed.addFields({
-                name: "Armies",
+        if (text)
+            e.addFields({
+                name: "Territories",
                 value: text
             });
 
-            return message.channel.send({
-                embeds: [embed]
-            });
-        }
+        return message.channel.send({
+            embeds: [e]
+        });
     }
-);
 
 
-// =============================
-// REACTION APPROVALS
-// =============================
+    if (command === "land") {
 
-client.on(
-    "messageReactionAdd",
-    async (reaction, user) => {
+        if (!isHeadOfficer(message.member))
+            return message.reply("❌ Head Officers only.");
 
-        if (user.bot) {
-            return;
-        }
+        const action = args[0];
 
-        if (
-            reaction.emoji.name !== "✅" &&
-            reaction.emoji.name !== "❌"
-        ) {
-            return;
-        }
+        if (action === "add") {
 
-        const guild =
-            reaction.message.guild;
+            const d = args.slice(1)
+                .join(" ")
+                .split("|")
+                .map(x => x.trim());
 
-        if (!guild) {
-            return;
-        }
+            const server = findServer(d[0]);
 
-        const member =
-            await guild.members
-                .fetch(user.id)
-                .catch(() => null);
+            if (!server)
+                return message.reply(
+                    "❌ Server not found."
+                );
 
-        if (!member) {
-            return;
-        }
+            if (!d[1])
+                return message.reply(
+                    "Usage: `!land add SERVER | ARMY`"
+                );
 
-        if (
-            !member.roles.cache.has(
-                STAFF_ROLE_ID
-            )
-        ) {
-            return;
-        }
+            mapData[server] = d[1];
+            saveMap();
 
-        if (
-            reaction.emoji.name === "✅"
-        ) {
-            await reaction.message.channel.send(
-                `✅ Approved by ${user}.`
+            return message.channel.send(
+                `🏴 **${d[1]}** captured **${server}**!`
             );
-        } else {
-            await reaction.message.channel.send(
-                `❌ Denied by ${user}.`
+        }
+
+        if (action === "remove") {
+
+            const server =
+                findServer(args.slice(1).join(" "));
+
+            if (!server)
+                return message.reply(
+                    "❌ Server not found."
+                );
+
+            mapData[server] = "Freeland";
+            saveMap();
+
+            return message.channel.send(
+                `🏳️ **${server}** returned to Freeland.`
             );
         }
     }
-);
+        if (command === "army") {
+        const action = args[0];
+        const d = args.slice(1).join(" ").split("|").map(x => x.trim());
 
+        if (!isHeadOfficer(message.member))
+            return message.reply("❌ Head Officers only.");
 
-// =============================
-// LOGIN
-// =============================
+        if (action === "register") {
+            if (!d[0] || !d[1] || !d[2] || !d[3])
+                return message.reply("Usage: `!army register NAME | #HEX | LINK | LEADERS`");
 
-if (!process.env.TOKEN) {
+            armies[d[0]] = {
+                color: d[1],
+                link: d[2],
+                leaders: d[3]
+            };
 
-    console.error(
-        "❌ TOKEN environment variable is missing."
-    );
+            saveArmies();
+            return message.reply(`🏴 **${d[0]}** registered!`);
+        }
 
-} else {
+        if (action === "remove") {
+            const name = args.slice(1).join(" ");
 
-    client.login(
-        process.env.TOKEN
-    );
-}
+            if (!findArmy(name))
+                return message.reply("❌ Army not found.");
+
+            delete armies[findArmy(name)];
+            saveArmies();
+
+            return message.reply(`🗑️ **${name}** removed.`);
+        }
+    }
+
+    if (command === "armies") {
+        const list = Object.keys(armies);
+
+        return message.channel.send(
+            list.length
+                ? `🏴 **Armies:**\n${list.map(x => `• ${x}`).join("\n")}`
+                : "🏴 No armies registered."
+        );
+    }
+});
+
+client.on("messageReactionAdd", async (reaction, user) => {
+    if (user.bot) return;
+    if (!["✅", "❌"].includes(reaction.emoji.name)) return;
+
+    const member = await reaction.message.guild.members
+        .fetch(user.id)
+        .catch(() => null);
+
+    if (!member?.roles.cache.has(STAFF_ROLE_ID)) return;
+
+    console.log(`${user.tag} reacted ${reaction.emoji.name}`);
+});
+
+if (!process.env.TOKEN)
+    console.error("❌ TOKEN missing!");
+else
+    client.login(process.env.TOKEN);
