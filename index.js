@@ -158,7 +158,7 @@ function updatePresence() {
     );
 
     client.user.setActivity(
-        `${days} days until Halloween`,
+        `$🎃{days} days until Halloween`,
         {
             type: ActivityType.Watching
         }
