@@ -2,7 +2,8 @@ const {
     Client,
     GatewayIntentBits,
     EmbedBuilder,
-    PermissionsBitField
+    PermissionsBitField,
+    ActivityType
 } = require("discord.js");
 
 const express = require("express");
@@ -30,13 +31,56 @@ const PREFIX = "!";
 const STAFF_ROLE_ID = "1554986440302133268";
 
 client.once("ready", () => {
+
     console.log(`${client.user.tag} is online!`);
+
+    function updateHalloweenStatus() {
+
+        const now = new Date();
+
+        let halloween = new Date(
+            now.getFullYear(),
+            9,
+            31
+        );
+
+        if (now > halloween) {
+            halloween = new Date(
+                now.getFullYear() + 1,
+                9,
+                31
+            );
+        }
+
+        const diff = halloween - now;
+
+        const days = Math.ceil(
+            diff / (1000 * 60 * 60 * 24)
+        );
+
+        client.user.setPresence({
+            activities: [
+                {
+                    name: `🎃 ${days} days until Halloween`,
+                    type: ActivityType.Watching
+                }
+            ],
+            status: "online"
+        });
+    }
+
+    updateHalloweenStatus();
+
+    setInterval(updateHalloweenStatus, 3600000);
+
 });
 
 client.on("messageCreate", async (message) => {
 
     if (message.author.bot) return;
-    if (!message.content.startsWith(PREFIX)) return;
+
+    if (!message.content.startsWith(PREFIX))
+        return;
 
     const args = message.content
         .slice(PREFIX.length)
@@ -63,14 +107,29 @@ client.on("messageCreate", async (message) => {
             .setColor("Red")
             .setTitle("⚔️ Invasion Request")
             .addFields(
-                { name: "Army", value: army },
-                { name: "Server", value: server },
-                { name: "Time", value: `<t:${timestamp}:F>` },
-                { name: "Requested By", value: `${message.author}` }
+                {
+                    name: "Army",
+                    value: army
+                },
+                {
+                    name: "Server",
+                    value: server
+                },
+                {
+                    name: "Time",
+                    value: `<t:${timestamp}:F>`
+                },
+                {
+                    name: "Requested By",
+                    value: `${message.author}`
+                }
             );
 
         const msg = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
+            allowedMentions: {
+                roles: [STAFF_ROLE_ID]
+            },
             embeds: [embed]
         });
 
@@ -98,14 +157,29 @@ client.on("messageCreate", async (message) => {
             .setColor("Blue")
             .setTitle("🏆 Battle Request")
             .addFields(
-                { name: "Army", value: army },
-                { name: "Opponent", value: opponent },
-                { name: "Time", value: `<t:${timestamp}:F>` },
-                { name: "Requested By", value: `${message.author}` }
+                {
+                    name: "Army",
+                    value: army
+                },
+                {
+                    name: "Opponent",
+                    value: opponent
+                },
+                {
+                    name: "Time",
+                    value: `<t:${timestamp}:F>`
+                },
+                {
+                    name: "Requested By",
+                    value: `${message.author}`
+                }
             );
 
         const msg = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
+            allowedMentions: {
+                roles: [STAFF_ROLE_ID]
+            },
             embeds: [embed]
         });
 
@@ -119,10 +193,13 @@ client.on("messageCreate", async (message) => {
 
     if (command === "warn") {
 
-        const member = message.mentions.members.first();
+        const member =
+            message.mentions.members.first();
 
         if (!member) {
-            return message.reply("Mention a user.");
+            return message.reply(
+                "Mention a member."
+            );
         }
 
         const reason =
@@ -140,10 +217,21 @@ client.on("messageCreate", async (message) => {
 
     if (command === "kick") {
 
-        const member = message.mentions.members.first();
+        if (
+            !message.member.permissions.has(
+                PermissionsBitField.Flags.KickMembers
+            )
+        ) {
+            return;
+        }
+
+        const member =
+            message.mentions.members.first();
 
         if (!member) {
-            return message.reply("Mention a user.");
+            return message.reply(
+                "Mention a member."
+            );
         }
 
         await member.kick();
@@ -159,10 +247,21 @@ client.on("messageCreate", async (message) => {
 
     if (command === "ban") {
 
-        const member = message.mentions.members.first();
+        if (
+            !message.member.permissions.has(
+                PermissionsBitField.Flags.BanMembers
+            )
+        ) {
+            return;
+        }
+
+        const member =
+            message.mentions.members.first();
 
         if (!member) {
-            return message.reply("Mention a user.");
+            return message.reply(
+                "Mention a member."
+            );
         }
 
         await member.ban();
@@ -178,14 +277,17 @@ client.on("messageCreate", async (message) => {
 
     if (command === "promote") {
 
-        const member = message.mentions.members.first();
+        const member =
+            message.mentions.members.first();
 
         if (!member) {
-            return message.reply("Mention a user.");
+            return message.reply(
+                "Mention a member."
+            );
         }
 
         await message.channel.send(
-            `📈 ${member} promoted.`
+            `📈 ${member} has been promoted.`
         );
 
         return;
@@ -195,14 +297,17 @@ client.on("messageCreate", async (message) => {
 
     if (command === "demote") {
 
-        const member = message.mentions.members.first();
+        const member =
+            message.mentions.members.first();
 
         if (!member) {
-            return message.reply("Mention a user.");
+            return message.reply(
+                "Mention a member."
+            );
         }
 
         await message.channel.send(
-            `📉 ${member} demoted.`
+            `📉 ${member} has been demoted.`
         );
 
         return;
