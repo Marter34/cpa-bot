@@ -607,83 +607,115 @@ client.on("messageReactionAdd", async (reaction, user) => {
     await reaction.message.reply(
         `📅 **Discord Event created!**\nArmy: **${army}**\nTarget: **${target}**`
     );
-         if (command === "armies") {
-        const list = Object.keys(armies);
+// PART 9
 
-        return message.channel.send(
-            list.length
-                ? `🏴 **Armies:**\n${list.map(x => `• ${x}`).join("\n")}`
-                : "🏴 No armies registered."
-        );
-    }
+if (command === "army") {
+    const action = args[0];
+    const d = args.slice(1).join(" ").split("|").map(x => x.trim());
 
-    if (command === "rules") {
-        const e = new EmbedBuilder()
-            .setColor("#3498DB")
-            .setTitle("📜 CP 24/7 Rules")
-            .setDescription("Battle, Map, and Server rules.")
-            .addFields(
-                {
-                    name: "⚔️ Battle Rules",
-                    value:
-                        "• Battles must be scheduled.\n" +
-                        "• Use valid Discord timestamps.\n" +
-                        "• Staff approval is required.\n" +
-                        "• No early attacks.\n" +
-                        "• Respect the scheduled map.\n" +
-                        "• No unscheduled reinforcements.\n" +
-                        "• No exploiting or interference.\n" +
-                        "• Follow battle objectives.\n" +
-                        "• No fake or manipulated results.\n" +
-                        "• Report results after battles.\n" +
-                        "• Staff may pause/cancel battles.\n" +
-                        "• No spam scheduling.\n" +
-                        "• Respect participants.\n" +
-                        "• Follow Server & Map rules."
-                },
-                {
-                    name: "🌎 Map Rules",
-                    value:
-                        "• No unscheduled battles.\n" +
-                        "• Respect map ownership.\n" +
-                        "• No instant takeovers.\n" +
-                        "• One battle per map.\n" +
-                        "• Clearly specify battle locations.\n" +
-                        "• No map spamming.\n" +
-                        "• Respect battle times.\n" +
-                        "• Staff decisions are final.\n" +
-                        "• No exploiting map mechanics.\n" +
-                        "• Keep battles fair.\n" +
-                        "• No fake map announcements.\n" +
-                        "• Update map status after battles.\n" +
-                        "• No harassment over map control.\n" +
-                        "• Follow server rules."
-                },
-                {
-                    name: "🛡️ Server Rules",
-                    value:
-                        "• Respect everyone.\n" +
-                        "• No spam.\n" +
-                        "• Keep chats appropriate.\n" +
-                        "• No advertising.\n" +
-                        "• Use channels correctly.\n" +
-                        "• Listen to staff.\n" +
-                        "• No toxic behavior.\n" +
-                        "• Protect privacy.\n" +
-                        "• No impersonation.\n" +
-                        "• Fair play during events.\n" +
-                        "• English in main chats.\n" +
-                        "• No exploits or malicious content.\n" +
-                        "• Keep usernames appropriate.\n" +
-                        "• Report problems properly.\n" +
-                        "• Have fun!"
-                }
+    if (!isHeadOfficer(message.member))
+        return message.reply("❌ Head Officers only.");
+
+    if (action === "register") {
+        if (!d[0] || !d[1] || !d[2] || !d[3])
+            return message.reply(
+                "Usage: `!army register NAME | #HEX | LINK | LEADERS`"
             );
 
-        return message.channel.send({
-            embeds: [e]
-        });
+        armies[d[0]] = {
+            color: d[1],
+            link: d[2],
+            leaders: d[3]
+        };
+
+        saveArmies();
+        return message.reply(`🏴 **${d[0]}** registered!`);
     }
+
+    if (action === "remove") {
+        const name = args.slice(1).join(" ");
+
+        if (!findArmy(name))
+            return message.reply("❌ Army not found.");
+
+        delete armies[findArmy(name)];
+        saveArmies();
+
+        return message.reply(`🗑️ **${name}** removed!`);
+    }
+}
+
+if (command === "armies") {
+    const list = Object.keys(armies);
+
+    return message.channel.send(
+        list.length
+            ? `🏴 **Armies:**\n${list.map(x => `• ${x}`).join("\n")}`
+            : "🏴 No armies registered."
+    );
+}
+
+if (command === "rules") {
+    const e = new EmbedBuilder()
+        .setColor("#3498DB")
+        .setTitle("📜 CP 24/7 Rules")
+        .addFields(
+            {
+                name: "⚔️ Battle Rules",
+                value:
+                    "• Battles must be scheduled.\n" +
+                    "• Use valid Discord timestamps.\n" +
+                    "• Staff approval is required.\n" +
+                    "• No early attacks.\n" +
+                    "• Respect the scheduled map.\n" +
+                    "• No unscheduled reinforcements.\n" +
+                    "• No exploiting.\n" +
+                    "• No battle interference.\n" +
+                    "• Follow battle objectives.\n" +
+                    "• No fake results.\n" +
+                    "• Report battle results.\n" +
+                    "• Staff may pause or cancel battles."
+            },
+            {
+                name: "🌎 Map Rules",
+                value:
+                    "• No unscheduled battles.\n" +
+                    "• Respect map ownership.\n" +
+                    "• No instant takeovers.\n" +
+                    "• One battle per map.\n" +
+                    "• Clearly state the battle location.\n" +
+                    "• No map spamming.\n" +
+                    "• Respect battle times.\n" +
+                    "• Staff decisions are final.\n" +
+                    "• No exploiting map mechanics.\n" +
+                    "• Keep battles fair.\n" +
+                    "• No fake map announcements.\n" +
+                    "• Update map status after battles."
+            },
+            {
+                name: "🛡️ Server Rules",
+                value:
+                    "• Respect everyone.\n" +
+                    "• No spam.\n" +
+                    "• Keep chats appropriate.\n" +
+                    "• No advertising.\n" +
+                    "• Use channels correctly.\n" +
+                    "• Listen to staff.\n" +
+                    "• No toxic behavior.\n" +
+                    "• Protect privacy.\n" +
+                    "• No impersonation.\n" +
+                    "• Fair play during events.\n" +
+                    "• English in main chats.\n" +
+                    "• No exploits or malicious content.\n" +
+                    "• Keep usernames appropriate.\n" +
+                    "• Report problems properly.\n" +
+                    "• Have fun!"
+            }
+        );
+
+    return message.channel.send({ embeds: [e] });
+}
+
 });
 
 if (!process.env.TOKEN)
