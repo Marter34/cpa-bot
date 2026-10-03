@@ -23,18 +23,19 @@ const client = new Client({
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
-        GatewayIntentBits.GuildMembers
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildMessageReactions
     ]
 });
 
 const PREFIX = "!";
 const STAFF_ROLE_ID = "1554986440302133268";
 
-client.once("ready", () => {
+client.once("clientReady", () => {
 
     console.log(`${client.user.tag} is online!`);
 
-    function updateHalloweenStatus() {
+    const updateHalloweenStatus = () => {
 
         const now = new Date();
 
@@ -59,28 +60,23 @@ client.once("ready", () => {
         );
 
         client.user.setPresence({
-            activities: [
-                {
-                    name: `🎃 ${days} days until Halloween`,
-                    type: ActivityType.Watching
-                }
-            ],
+            activities: [{
+                name: `🎃 ${days} days until Halloween`,
+                type: ActivityType.Watching
+            }],
             status: "online"
         });
-    }
+    };
 
     updateHalloweenStatus();
 
-    setInterval(updateHalloweenStatus, 3600000);
-
+    setInterval(updateHalloweenStatus, 60 * 60 * 1000);
 });
 
-client.on("messageCreate", async (message) => {
+client.on("messageCreate", async message => {
 
     if (message.author.bot) return;
-
-    if (!message.content.startsWith(PREFIX))
-        return;
+    if (!message.content.startsWith(PREFIX)) return;
 
     const args = message.content
         .slice(PREFIX.length)
@@ -107,22 +103,10 @@ client.on("messageCreate", async (message) => {
             .setColor("Red")
             .setTitle("⚔️ Invasion Request")
             .addFields(
-                {
-                    name: "Army",
-                    value: army
-                },
-                {
-                    name: "Server",
-                    value: server
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                },
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                }
+                { name: "Army", value: army },
+                { name: "Server", value: server },
+                { name: "Time", value: `<t:${timestamp}:F>` },
+                { name: "Requested By", value: `${message.author}` }
             );
 
         const msg = await message.channel.send({
@@ -135,8 +119,6 @@ client.on("messageCreate", async (message) => {
 
         await msg.react("✅");
         await msg.react("❌");
-
-        return;
     }
 
     // BATTLE
@@ -157,22 +139,10 @@ client.on("messageCreate", async (message) => {
             .setColor("Blue")
             .setTitle("🏆 Battle Request")
             .addFields(
-                {
-                    name: "Army",
-                    value: army
-                },
-                {
-                    name: "Opponent",
-                    value: opponent
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                },
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                }
+                { name: "Army", value: army },
+                { name: "Opponent", value: opponent },
+                { name: "Time", value: `<t:${timestamp}:F>` },
+                { name: "Requested By", value: `${message.author}` }
             );
 
         const msg = await message.channel.send({
@@ -185,8 +155,6 @@ client.on("messageCreate", async (message) => {
 
         await msg.react("✅");
         await msg.react("❌");
-
-        return;
     }
 
     // WARN
@@ -197,20 +165,16 @@ client.on("messageCreate", async (message) => {
             message.mentions.members.first();
 
         if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
+            return message.reply("Mention a member.");
         }
 
         const reason =
             args.slice(1).join(" ") ||
             "No reason provided.";
 
-        await message.channel.send(
+        return message.channel.send(
             `⚠️ ${member} warned.\nReason: ${reason}`
         );
-
-        return;
     }
 
     // KICK
@@ -221,26 +185,18 @@ client.on("messageCreate", async (message) => {
             !message.member.permissions.has(
                 PermissionsBitField.Flags.KickMembers
             )
-        ) {
-            return;
-        }
+        ) return;
 
         const member =
             message.mentions.members.first();
 
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
+        if (!member) return;
 
         await member.kick();
 
-        await message.channel.send(
+        return message.channel.send(
             `👢 ${member.user.tag} kicked.`
         );
-
-        return;
     }
 
     // BAN
@@ -251,26 +207,18 @@ client.on("messageCreate", async (message) => {
             !message.member.permissions.has(
                 PermissionsBitField.Flags.BanMembers
             )
-        ) {
-            return;
-        }
+        ) return;
 
         const member =
             message.mentions.members.first();
 
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
+        if (!member) return;
 
         await member.ban();
 
-        await message.channel.send(
+        return message.channel.send(
             `🔨 ${member.user.tag} banned.`
         );
-
-        return;
     }
 
     // PROMOTE
@@ -280,17 +228,11 @@ client.on("messageCreate", async (message) => {
         const member =
             message.mentions.members.first();
 
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
+        if (!member) return;
 
-        await message.channel.send(
+        return message.channel.send(
             `📈 ${member} has been promoted.`
         );
-
-        return;
     }
 
     // DEMOTE
@@ -300,17 +242,47 @@ client.on("messageCreate", async (message) => {
         const member =
             message.mentions.members.first();
 
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
+        if (!member) return;
 
-        await message.channel.send(
+        return message.channel.send(
             `📉 ${member} has been demoted.`
         );
+    }
 
-        return;
+});
+
+client.on("messageReactionAdd", async (reaction, user) => {
+
+    if (user.bot) return;
+
+    if (
+        reaction.emoji.name !== "✅" &&
+        reaction.emoji.name !== "❌"
+    ) return;
+
+    const member =
+        await reaction.message.guild.members.fetch(
+            user.id
+        );
+
+    if (
+        !member.roles.cache.has(
+            STAFF_ROLE_ID
+        )
+    ) return;
+
+    if (reaction.emoji.name === "✅") {
+
+        reaction.message.reply(
+            `✅ Request approved by ${user}`
+        );
+
+    } else {
+
+        reaction.message.reply(
+            `❌ Request denied by ${user}`
+        );
+
     }
 
 });
