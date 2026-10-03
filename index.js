@@ -47,7 +47,6 @@ const PREFIX = "!";
 
 const STAFF_ROLE_ID = "1554986440302133268";
 
-// Editor in Chief role
 const EDITOR_IN_CHIEF_ROLE_ID = "1554994344560164865";
 
 
@@ -393,7 +392,7 @@ client.on("messageCreate", async message => {
 
     if (command === "news") {
 
-        // Only Editor in Chief can publish news
+        // Only Editor in Chief can publish
         if (
             !message.member.roles.cache.has(
                 EDITOR_IN_CHIEF_ROLE_ID
@@ -406,34 +405,50 @@ client.on("messageCreate", async message => {
 
 
         /*
-            Usage:
+            NEWS FORMAT:
 
-            !news HEADLINE | REPORT
+            !news HEADLINE | ARTICLE | AUTHOR | LINK
 
-            Example:
+            LINK IS OPTIONAL.
 
-            !news CPA Announces New Alliance | The CPA has officially announced a new alliance.
+            Example WITH link:
+
+            !news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith | https://example.com
+
+            Example WITHOUT link:
+
+            !news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith
         */
+
 
         const input =
             args.join(" ");
 
+
         if (!input) {
+
             return message.reply(
-                "📰 Usage:\n`!news HEADLINE | REPORT`"
+                "📰 **News Report Usage:**\n\n" +
+                "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
+                "**Link is optional.**\n\n" +
+                "Example:\n" +
+                "`!news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith | https://example.com`"
             );
         }
 
 
+        // Split the command using |
         const parts =
             input.split("|");
 
 
-        if (parts.length < 2) {
+        if (parts.length < 3) {
+
             return message.reply(
-                "❌ You must separate the headline and report using `|`.\n\n" +
-                "Example:\n" +
-                "`!news CPA Announces New Alliance | The CPA has officially announced a new alliance.`"
+                "❌ You need to provide a **headline, article, and author**.\n\n" +
+                "Usage:\n" +
+                "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
+                "The link is optional."
             );
         }
 
@@ -442,20 +457,43 @@ client.on("messageCreate", async message => {
             parts[0].trim();
 
         const report =
-            parts
-                .slice(1)
-                .join("|")
-                .trim();
+            parts[1].trim();
+
+        const author =
+            parts[2].trim();
+
+        // Link is optional
+        const link =
+            parts[3]
+                ? parts.slice(3).join("|").trim()
+                : null;
 
 
-        if (!title || !report) {
+        if (!title) {
+
             return message.reply(
-                "❌ You must provide both a headline and a report."
+                "❌ Please provide a headline."
             );
         }
 
 
-        // Create the news report
+        if (!report) {
+
+            return message.reply(
+                "❌ Please provide the news report."
+            );
+        }
+
+
+        if (!author) {
+
+            return message.reply(
+                "❌ Please provide the author's name."
+            );
+        }
+
+
+        // Create embed
         const newsEmbed =
             new EmbedBuilder()
                 .setColor("DarkBlue")
@@ -463,13 +501,13 @@ client.on("messageCreate", async message => {
                 .setDescription(report)
                 .addFields(
                     {
-                        name: "Reporter",
-                        value: `${message.author}`,
+                        name: "✍️ Written By",
+                        value: author,
                         inline: true
                     },
                     {
-                        name: "Position",
-                        value: "Editor in Chief",
+                        name: "🧑‍💼 Published By",
+                        value: `${message.author}`,
                         inline: true
                     }
                 )
@@ -479,14 +517,26 @@ client.on("messageCreate", async message => {
                 });
 
 
-        // Publish the report
+        // Add link if one was provided
+        if (link) {
+
+            newsEmbed.addFields({
+                name: "🔗 Source",
+                value: `[Read More](${link})`,
+                inline: false
+            });
+        }
+
+
+        // Publish news
         await message.channel.send({
             embeds: [newsEmbed]
         });
 
 
-        // Delete the original !news command
+        // Delete original command
         await message.delete().catch(() => {});
+
 
         return;
     }
