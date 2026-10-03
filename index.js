@@ -7,7 +7,6 @@ const {
 
 const express = require("express");
 
-// Render Web Server
 const app = express();
 
 app.get("/", (req, res) => {
@@ -18,14 +17,12 @@ app.listen(process.env.PORT || 3000, () => {
     console.log("Web server running.");
 });
 
-// Discord Bot
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
-        GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildMessageReactions
+        GatewayIntentBits.GuildMembers
     ]
 });
 
@@ -41,7 +38,11 @@ client.on("messageCreate", async (message) => {
     if (message.author.bot) return;
     if (!message.content.startsWith(PREFIX)) return;
 
-    const args = message.content.slice(PREFIX.length).trim().split(/ +/);
+    const args = message.content
+        .slice(PREFIX.length)
+        .trim()
+        .split(/ +/);
+
     const command = args.shift().toLowerCase();
 
     // INVASION
@@ -66,19 +67,17 @@ client.on("messageCreate", async (message) => {
                 { name: "Server", value: server },
                 { name: "Time", value: `<t:${timestamp}:F>` },
                 { name: "Requested By", value: `${message.author}` }
-            )
-            .setTimestamp();
+            );
 
         const msg = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
-            allowedMentions: {
-                roles: [STAFF_ROLE_ID]
-            },
             embeds: [embed]
         });
 
         await msg.react("✅");
         await msg.react("❌");
+
+        return;
     }
 
     // BATTLE
@@ -103,13 +102,112 @@ client.on("messageCreate", async (message) => {
                 { name: "Opponent", value: opponent },
                 { name: "Time", value: `<t:${timestamp}:F>` },
                 { name: "Requested By", value: `${message.author}` }
-            )
-            .setTimestamp();
+            );
 
         const msg = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
-            allowedMentions: {
-                roles: [STAFF_ROLE_ID]
-            },
-            embeds: [
-                
+            embeds: [embed]
+        });
+
+        await msg.react("✅");
+        await msg.react("❌");
+
+        return;
+    }
+
+    // WARN
+
+    if (command === "warn") {
+
+        const member = message.mentions.members.first();
+
+        if (!member) {
+            return message.reply("Mention a user.");
+        }
+
+        const reason =
+            args.slice(1).join(" ") ||
+            "No reason provided.";
+
+        await message.channel.send(
+            `⚠️ ${member} warned.\nReason: ${reason}`
+        );
+
+        return;
+    }
+
+    // KICK
+
+    if (command === "kick") {
+
+        const member = message.mentions.members.first();
+
+        if (!member) {
+            return message.reply("Mention a user.");
+        }
+
+        await member.kick();
+
+        await message.channel.send(
+            `👢 ${member.user.tag} kicked.`
+        );
+
+        return;
+    }
+
+    // BAN
+
+    if (command === "ban") {
+
+        const member = message.mentions.members.first();
+
+        if (!member) {
+            return message.reply("Mention a user.");
+        }
+
+        await member.ban();
+
+        await message.channel.send(
+            `🔨 ${member.user.tag} banned.`
+        );
+
+        return;
+    }
+
+    // PROMOTE
+
+    if (command === "promote") {
+
+        const member = message.mentions.members.first();
+
+        if (!member) {
+            return message.reply("Mention a user.");
+        }
+
+        await message.channel.send(
+            `📈 ${member} promoted.`
+        );
+
+        return;
+    }
+
+    // DEMOTE
+
+    if (command === "demote") {
+
+        const member = message.mentions.members.first();
+
+        if (!member) {
+            return message.reply("Mention a user.");
+        }
+
+        await message.channel.send(
+            `📉 ${member} demoted.`
+        );
+
+        return;
+    }
+
+});
+
+client.login(process.env.TOKEN);
