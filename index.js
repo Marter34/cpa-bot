@@ -7,11 +7,7 @@ const {
 } = require("discord.js");
 
 const express = require("express");
-
-
-// ==============================
-// WEB SERVER
-// ==============================
+const fs = require("fs");
 
 const app = express();
 
@@ -20,13 +16,8 @@ app.get("/", (req, res) => {
 });
 
 app.listen(process.env.PORT || 3000, () => {
-    console.log("Web server running.");
+    console.log("Web server online.");
 });
-
-
-// ==============================
-// DISCORD CLIENT
-// ==============================
 
 const client = new Client({
     intents: [
@@ -38,95 +29,150 @@ const client = new Client({
     ]
 });
 
-
-// ==============================
-// CONFIGURATION
-// ==============================
-
 const PREFIX = "!";
-
 const STAFF_ROLE_ID = "1554986440302133268";
+const EDITOR_ROLE_ID = "1554994344560164865";
+const HEAD_OFFICER_ROLE_NAME = "Head Officer";
 
-const EDITOR_IN_CHIEF_ROLE_ID = "1554994344560164865";
+
+// =========================
+// CP 24/7 WORLD MAP
+// =========================
+
+const MAP_FILE = "./mapData.json";
+
+const MAP_SERVERS = [
+    "Frosty Falls",
+    "Penguin Peak",
+    "Icy Isles",
+    "Snowdrift",
+    "Polar Pines",
+    "Crystal Cove",
+    "Frostbite Bay",
+    "Winterwood",
+    "Glacier Grove",
+    "Arctic Breeze",
+    "Snowcap",
+    "Frozen Fjord",
+    "Chill Valley",
+    "Icicle Isle",
+    "Blizzard Bay",
+    "Frostfall",
+    "Penguin Pines",
+    "Snowy Summit",
+    "Arctic Harbor",
+    "Crystal Glacier",
+    "Winter Wave",
+    "Frosty Harbor",
+    "Icebound",
+    "Snowstorm",
+    "Polar Point"
+];
+
+let mapData = {};
+
+if (fs.existsSync(MAP_FILE)) {
+    try {
+        mapData = JSON.parse(fs.readFileSync(MAP_FILE, "utf8"));
+    } catch (error) {
+        console.error("Could not load mapData.json. Creating a new map.");
+        mapData = {};
+    }
+}
+
+// Any server without an owner is Freeland
+for (const server of MAP_SERVERS) {
+    if (!mapData[server]) {
+        mapData[server] = "Freeland";
+    }
+}
+
+function saveMap() {
+    fs.writeFileSync(
+        MAP_FILE,
+        JSON.stringify(mapData, null, 4)
+    );
+}
+
+saveMap();
+
+function findServer(serverName) {
+    return MAP_SERVERS.find(
+        server =>
+            server.toLowerCase() === serverName.trim().toLowerCase()
+    );
+}
+
+function isHeadOfficer(member) {
+    return member.roles.cache.some(
+        role =>
+            role.name.toLowerCase() ===
+            HEAD_OFFICER_ROLE_NAME.toLowerCase()
+    );
+}
 
 
-// ==============================
+// =========================
 // BOT READY
-// ==============================
+// =========================
 
-client.once("clientReady", () => {
-
+client.once("ready", () => {
     console.log(`${client.user.tag} is online!`);
 
-    const updateHalloweenStatus = () => {
+    updatePresence();
 
-        const now = new Date();
-
-        let halloween = new Date(
-            now.getFullYear(),
-            9,
-            31
-        );
-
-        if (now > halloween) {
-            halloween = new Date(
-                now.getFullYear() + 1,
-                9,
-                31
-            );
-        }
-
-        const diff = halloween - now;
-
-        const days = Math.ceil(
-            diff / (1000 * 60 * 60 * 24)
-        );
-
-        client.user.setPresence({
-            activities: [{
-                name: `🎃 ${days} days until Halloween`,
-                type: ActivityType.Watching
-            }],
-            status: "online"
-        });
-    };
-
-    updateHalloweenStatus();
-
-    setInterval(
-        updateHalloweenStatus,
-        60 * 60 * 1000
-    );
+    setInterval(updatePresence, 60 * 60 * 1000);
 });
 
 
-// ==============================
-// COMMAND HANDLER
-// ==============================
+// =========================
+// HALLOWEEN COUNTDOWN
+// =========================
+
+function updatePresence() {
+    const now = new Date();
+    const halloween = new Date(now.getFullYear(), 9, 31);
+
+    if (now > halloween) {
+        halloween.setFullYear(halloween.getFullYear() + 1);
+    }
+
+    const difference = halloween - now;
+    const days = Math.ceil(
+        difference / (1000 * 60 * 60 * 24)
+    );
+
+    client.user.setActivity(
+        `${days} days until Halloween`,
+        {
+            type: ActivityType.Watching
+        }
+    );
+}
+
+
+// =========================
+// MESSAGE COMMANDS
+// =========================
 
 client.on("messageCreate", async message => {
-
     if (message.author.bot) return;
 
     if (!message.content.startsWith(PREFIX)) return;
 
-
     const args = message.content
         .slice(PREFIX.length)
         .trim()
-        .split(/ +/);
+        .split(/\s+/);
 
-    const command = args
-        .shift()
-        .toLowerCase();
+    const command = args.shift().toLowerCase();
 
 
-    // ==============================
-    // INVASION
-    // ==============================
+// =========================
+// INVASION
+// =========================
 
     if (command === "invasion") {
-
         const army = args[0];
         const timestamp = args[1];
         const server = args.slice(2).join(" ");
@@ -139,49 +185,31 @@ client.on("messageCreate", async message => {
 
         const embed = new EmbedBuilder()
             .setColor("Red")
-            .setTitle("⚔️ Invasion Request")
-            .addFields(
-                {
-                    name: "Army",
-                    value: army
-                },
-                {
-                    name: "Server",
-                    value: server
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                },
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                }
-            );
+            .setTitle("⚔️ Invasion Notice")
+            .setDescription(
+                `**Army:** ${army}\n` +
+                `**Time:** ${timestamp}\n` +
+                `**Server:** ${server}`
+            )
+            .setTimestamp();
 
-        const msg = await message.channel.send({
+        const sent = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
-
-            allowedMentions: {
-                roles: [STAFF_ROLE_ID]
-            },
-
             embeds: [embed]
         });
 
-        await msg.react("✅");
-        await msg.react("❌");
+        await sent.react("✅");
+        await sent.react("❌");
 
         return;
     }
 
 
-    // ==============================
-    // BATTLE
-    // ==============================
+// =========================
+// BATTLE
+// =========================
 
     if (command === "battle") {
-
         const army = args[0];
         const timestamp = args[1];
         const opponent = args.slice(2).join(" ");
@@ -194,55 +222,45 @@ client.on("messageCreate", async message => {
 
         const embed = new EmbedBuilder()
             .setColor("Blue")
-            .setTitle("🏆 Battle Request")
-            .addFields(
-                {
-                    name: "Army",
-                    value: army
-                },
-                {
-                    name: "Opponent",
-                    value: opponent
-                },
-                {
-                    name: "Time",
-                    value: `<t:${timestamp}:F>`
-                },
-                {
-                    name: "Requested By",
-                    value: `${message.author}`
-                }
-            );
+            .setTitle("⚔️ Battle Notice")
+            .setDescription(
+                `**Army:** ${army}\n` +
+                `**Time:** ${timestamp}\n` +
+                `**Opponent:** ${opponent}`
+            )
+            .setTimestamp();
 
-        const msg = await message.channel.send({
+        const sent = await message.channel.send({
             content: `<@&${STAFF_ROLE_ID}>`,
-
-            allowedMentions: {
-                roles: [STAFF_ROLE_ID]
-            },
-
             embeds: [embed]
         });
 
-        await msg.react("✅");
-        await msg.react("❌");
+        await sent.react("✅");
+        await sent.react("❌");
 
         return;
     }
 
 
-    // ==============================
-    // WARN
-    // ==============================
+// =========================
+// WARN
+// =========================
 
     if (command === "warn") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.ModerateMembers
+        )) {
+            return message.reply(
+                "You don't have permission to warn members."
+            );
+        }
 
         const member =
             message.mentions.members.first();
 
         if (!member) {
             return message.reply(
-                "Mention a member."
+                "Usage: `!warn @member [reason]`"
             );
         }
 
@@ -250,358 +268,437 @@ client.on("messageCreate", async message => {
             args.slice(1).join(" ") ||
             "No reason provided.";
 
-        return message.channel.send(
-            `⚠️ ${member} warned.\nReason: ${reason}`
+        await message.reply(
+            `⚠️ ${member} has been warned.\n**Reason:** ${reason}`
         );
-    }
-
-
-    // ==============================
-    // KICK
-    // ==============================
-
-    if (command === "kick") {
-
-        if (
-            !message.member.permissions.has(
-                PermissionsBitField.Flags.KickMembers
-            )
-        ) {
-            return message.reply(
-                "❌ You do not have permission to kick members."
-            );
-        }
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
-
-        try {
-
-            await member.kick();
-
-            return message.channel.send(
-                `👢 ${member.user.tag} kicked.`
-            );
-
-        } catch (error) {
-
-            console.error(error);
-
-            return message.reply(
-                "❌ I couldn't kick that member."
-            );
-        }
-    }
-
-
-    // ==============================
-    // BAN
-    // ==============================
-
-    if (command === "ban") {
-
-        if (
-            !message.member.permissions.has(
-                PermissionsBitField.Flags.BanMembers
-            )
-        ) {
-            return message.reply(
-                "❌ You do not have permission to ban members."
-            );
-        }
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
-
-        try {
-
-            await member.ban();
-
-            return message.channel.send(
-                `🔨 ${member.user.tag} banned.`
-            );
-
-        } catch (error) {
-
-            console.error(error);
-
-            return message.reply(
-                "❌ I couldn't ban that member."
-            );
-        }
-    }
-
-
-    // ==============================
-    // PROMOTE
-    // ==============================
-
-    if (command === "promote") {
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
-
-        return message.channel.send(
-            `📈 ${member} has been promoted.`
-        );
-    }
-
-
-    // ==============================
-    // DEMOTE
-    // ==============================
-
-    if (command === "demote") {
-
-        const member =
-            message.mentions.members.first();
-
-        if (!member) {
-            return message.reply(
-                "Mention a member."
-            );
-        }
-
-        return message.channel.send(
-            `📉 ${member} has been demoted.`
-        );
-    }
-
-
-    // ==============================
-    // NEWS REPORT
-    // ==============================
-
-    if (command === "news") {
-
-        // Only Editor in Chief can publish
-        if (
-            !message.member.roles.cache.has(
-                EDITOR_IN_CHIEF_ROLE_ID
-            )
-        ) {
-            return message.reply(
-                "📰 Only the **Editor in Chief** can publish news reports."
-            );
-        }
-
-
-        /*
-            NEWS FORMAT:
-
-            !news HEADLINE | ARTICLE | AUTHOR | LINK
-
-            LINK IS OPTIONAL.
-
-            Example WITH link:
-
-            !news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith | https://example.com
-
-            Example WITHOUT link:
-
-            !news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith
-        */
-
-
-        const input =
-            args.join(" ");
-
-
-        if (!input) {
-
-            return message.reply(
-                "📰 **News Report Usage:**\n\n" +
-                "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
-                "**Link is optional.**\n\n" +
-                "Example:\n" +
-                "`!news CPA Announces New Alliance | The CPA has announced a new alliance. | John Smith | https://example.com`"
-            );
-        }
-
-
-        // Split the command using |
-        const parts =
-            input.split("|");
-
-
-        if (parts.length < 3) {
-
-            return message.reply(
-                "❌ You need to provide a **headline, article, and author**.\n\n" +
-                "Usage:\n" +
-                "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
-                "The link is optional."
-            );
-        }
-
-
-        const title =
-            parts[0].trim();
-
-        const report =
-            parts[1].trim();
-
-        const author =
-            parts[2].trim();
-
-        // Link is optional
-        const link =
-            parts[3]
-                ? parts.slice(3).join("|").trim()
-                : null;
-
-
-        if (!title) {
-
-            return message.reply(
-                "❌ Please provide a headline."
-            );
-        }
-
-
-        if (!report) {
-
-            return message.reply(
-                "❌ Please provide the news report."
-            );
-        }
-
-
-        if (!author) {
-
-            return message.reply(
-                "❌ Please provide the author's name."
-            );
-        }
-
-
-        // Create embed
-        const newsEmbed =
-            new EmbedBuilder()
-                .setColor("DarkBlue")
-                .setTitle(`📰 ${title}`)
-                .setDescription(report)
-                .addFields(
-                    {
-                        name: "✍️ Written By",
-                        value: author,
-                        inline: true
-                    },
-                    {
-                        name: "🧑‍💼 Published By",
-                        value: `${message.author}`,
-                        inline: true
-                    }
-                )
-                .setTimestamp()
-                .setFooter({
-                    text: "CPA News"
-                });
-
-
-        // Add link if one was provided
-        if (link) {
-
-            newsEmbed.addFields({
-                name: "🔗 Source",
-                value: `[Read More](${link})`,
-                inline: false
-            });
-        }
-
-
-        // Publish news
-        await message.channel.send({
-            embeds: [newsEmbed]
-        });
-
-
-        // Delete original command
-        await message.delete().catch(() => {});
-
 
         return;
     }
 
+
+// =========================
+// KICK
+// =========================
+
+    if (command === "kick") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.KickMembers
+        )) {
+            return message.reply(
+                "You don't have permission to kick members."
+            );
+        }
+
+        const member =
+            message.mentions.members.first();
+
+        if (!member) {
+            return message.reply(
+                "Usage: `!kick @member`"
+            );
+        }
+
+        await member.kick();
+
+        return message.reply(
+            `👢 ${member.user.tag} has been kicked.`
+        );
+    }
+
+
+// =========================
+// BAN
+// =========================
+
+    if (command === "ban") {
+        if (!message.member.permissions.has(
+            PermissionsBitField.Flags.BanMembers
+        )) {
+            return message.reply(
+                "You don't have permission to ban members."
+            );
+        }
+
+        const member =
+            message.mentions.members.first();
+
+        if (!member) {
+            return message.reply(
+                "Usage: `!ban @member`"
+            );
+        }
+
+        await member.ban();
+
+        return message.reply(
+            `🔨 ${member.user.tag} has been banned.`
+        );
+    }
+
+
+// =========================
+// PROMOTE
+// =========================
+
+    if (command === "promote") {
+        const member =
+            message.mentions.members.first();
+
+        if (!member) {
+            return message.reply(
+                "Usage: `!promote @member`"
+            );
+        }
+
+        return message.reply(
+            `⬆️ ${member} has been promoted.`
+        );
+    }
+
+
+// =========================
+// DEMOTE
+// =========================
+
+    if (command === "demote") {
+        const member =
+            message.mentions.members.first();
+
+        if (!member) {
+            return message.reply(
+                "Usage: `!demote @member`"
+            );
+        }
+
+        return message.reply(
+            `⬇️ ${member} has been demoted.`
+        );
+    }
+
+
+// =========================
+// NEWS
+// =========================
+
+    if (command === "news") {
+        if (!message.member.roles.cache.has(
+            EDITOR_ROLE_ID
+        )) {
+            return message.reply(
+                "Only the Editor in Chief can publish news."
+            );
+        }
+
+        const content = args.join(" ");
+
+        const parts = content
+            .split("|")
+            .map(part => part.trim());
+
+        const title = parts[0];
+        const article = parts[1];
+        const author = parts[2];
+        const link = parts[3];
+
+        if (!title || !article || !author) {
+            return message.reply(
+                "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
+            );
+        }
+
+        const embed = new EmbedBuilder()
+            .setColor("Blue")
+            .setTitle(`📰 ${title}`)
+            .setDescription(article)
+            .addFields(
+                {
+                    name: "✍️ Written By",
+                    value: author
+                },
+                {
+                    name: "🧑‍💼 Published By",
+                    value: message.author.toString()
+                }
+            )
+            .setTimestamp()
+            .setFooter({
+                text: "CPA News"
+            });
+
+        if (link) {
+            embed.addFields({
+                name: "🔗 Source",
+                value: `[Read More](${link})`
+            });
+        }
+
+        await message.channel.send({
+            embeds: [embed]
+        });
+
+        await message.delete().catch(() => {});
+
+        return;
+    }
+
+
+// =========================
+// MAP
+// =========================
+
+    if (command === "map") {
+        const embed = new EmbedBuilder()
+            .setColor("Blue")
+            .setTitle("🌎 CP 24/7 World Map")
+            .setDescription(
+                "Current ownership of all CP 24/7 territories."
+            )
+            .setTimestamp();
+
+        let mapText = "";
+
+        for (let i = 0; i < MAP_SERVERS.length; i++) {
+            const server = MAP_SERVERS[i];
+            const owner = mapData[server] || "Freeland";
+
+            mapText +=
+                `**${i + 1}. ${server}** — ${owner}\n`;
+        }
+
+        // Discord embed descriptions have a character limit,
+        // so split the map into fields if necessary.
+
+        if (mapText.length <= 4096) {
+            embed.setDescription(
+                "Current ownership of all CP 24/7 territories.\n\n" +
+                mapText
+            );
+        } else {
+            const chunks = [];
+            let current = "";
+
+            for (const line of mapText.split("\n")) {
+                if ((current + line + "\n").length > 1024) {
+                    chunks.push(current);
+                    current = "";
+                }
+
+                current += line + "\n";
+            }
+
+            if (current) {
+                chunks.push(current);
+            }
+
+            embed.setDescription(
+                "Current ownership of all CP 24/7 territories."
+            );
+
+            chunks.forEach((chunk, index) => {
+                embed.addFields({
+                    name: index === 0
+                        ? "🗺️ Territories"
+                        : "🗺️ Territories Continued",
+                    value: chunk
+                });
+            });
+        }
+
+        return message.channel.send({
+            embeds: [embed]
+        });
+    }
+
+
+// =========================
+// LAND ADD
+// =========================
+
+    if (command === "land") {
+        const action = args.shift()?.toLowerCase();
+
+        if (action === "add") {
+
+            if (!isHeadOfficer(message.member)) {
+                return message.reply(
+                    "❌ Only **Head Officers** can add land."
+                );
+            }
+
+            const input = args.join(" ");
+            const parts = input.split("|");
+
+            if (parts.length < 2) {
+                return message.reply(
+                    "Usage: `!land add | SERVER | ARMY`"
+                );
+            }
+
+            const serverInput = parts[0].trim();
+            const army = parts.slice(1).join("|").trim();
+
+            const server = findServer(serverInput);
+
+            if (!server) {
+                return message.reply(
+                    `❌ **${serverInput}** is not a valid CP 24/7 server.`
+                );
+            }
+
+            if (!army) {
+                return message.reply(
+                    "❌ You must provide an army name."
+                );
+            }
+
+            const previousOwner =
+                mapData[server] || "Freeland";
+
+            mapData[server] = army;
+
+            saveMap();
+
+            const embed = new EmbedBuilder()
+                .setColor("Green")
+                .setTitle("🏴 Territory Captured")
+                .addFields(
+                    {
+                        name: "🌎 Territory",
+                        value: server
+                    },
+                    {
+                        name: "🏴 New Owner",
+                        value: army
+                    },
+                    {
+                        name: "🔄 Previous Owner",
+                        value: previousOwner
+                    },
+                    {
+                        name: "👤 Changed By",
+                        value: message.author.toString()
+                    }
+                )
+                .setTimestamp();
+
+            return message.channel.send({
+                embeds: [embed]
+            });
+        }
+
+
+// =========================
+// LAND REMOVE
+// =========================
+
+        if (action === "remove") {
+
+            if (!isHeadOfficer(message.member)) {
+                return message.reply(
+                    "❌ Only **Head Officers** can remove land."
+                );
+            }
+
+            const serverInput =
+                args.join(" ").trim();
+
+            const server =
+                findServer(serverInput);
+
+            if (!server) {
+                return message.reply(
+                    `❌ **${serverInput}** is not a valid CP 24/7 server.`
+                );
+            }
+
+            const previousOwner =
+                mapData[server] || "Freeland";
+
+            if (previousOwner === "Freeland") {
+                return message.reply(
+                    `🌲 **${server}** is already Freeland.`
+                );
+            }
+
+            mapData[server] = "Freeland";
+
+            saveMap();
+
+            const embed = new EmbedBuilder()
+                .setColor("Red")
+                .setTitle("🏳️ Territory Released")
+                .addFields(
+                    {
+                        name: "🌎 Territory",
+                        value: server
+                    },
+                    {
+                        name: "🔄 Previous Owner",
+                        value: previousOwner
+                    },
+                    {
+                        name: "🏳️ New Owner",
+                        value: "Freeland"
+                    },
+                    {
+                        name: "👤 Changed By",
+                        value: message.author.toString()
+                    }
+                )
+                .setTimestamp();
+
+            return message.channel.send({
+                embeds: [embed]
+            });
+        }
+    }
 });
 
 
-// ==============================
-// REACTION HANDLER
-// ==============================
+// =========================
+// REACTION APPROVAL SYSTEM
+// =========================
 
-client.on(
-    "messageReactionAdd",
-    async (reaction, user) => {
+client.on("messageReactionAdd", async (reaction, user) => {
+    if (user.bot) return;
 
-        if (user.bot) return;
-
-        if (
-            reaction.emoji.name !== "✅" &&
-            reaction.emoji.name !== "❌"
-        ) {
-            return;
-        }
-
-        const guild =
-            reaction.message.guild;
-
-        if (!guild) return;
-
-        const member =
-            await guild.members.fetch(
-                user.id
-            );
-
-
-        // Only staff can approve/deny
-        if (
-            !member.roles.cache.has(
-                STAFF_ROLE_ID
-            )
-        ) {
-            return;
-        }
-
-
-        if (
-            reaction.emoji.name === "✅"
-        ) {
-
-            reaction.message.reply(
-                `✅ Request approved by ${user}`
-            );
-
-        } else {
-
-            reaction.message.reply(
-                `❌ Request denied by ${user}`
-            );
-        }
+    if (
+        reaction.emoji.name !== "✅" &&
+        reaction.emoji.name !== "❌"
+    ) {
+        return;
     }
-);
+
+    const guild = reaction.message.guild;
+
+    if (!guild) return;
+
+    const member =
+        await guild.members.fetch(user.id)
+            .catch(() => null);
+
+    if (!member) return;
+
+    if (!member.roles.cache.has(STAFF_ROLE_ID)) {
+        return;
+    }
+
+    if (reaction.emoji.name === "✅") {
+        await reaction.message.reply(
+            `✅ Approved by ${user}.`
+        );
+    }
+
+    if (reaction.emoji.name === "❌") {
+        await reaction.message.reply(
+            `❌ Denied by ${user}.`
+        );
+    }
+});
 
 
-// ==============================
+// =========================
 // LOGIN
-// ==============================
+// =========================
 
 client.login(process.env.TOKEN);
