@@ -683,7 +683,7 @@ client.on("messageReactionAdd", async (reaction, user) => {
 
         return message.channel.send({
             embeds: [e]
-}
+       }
  
 });
 
