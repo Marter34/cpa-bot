@@ -607,6 +607,84 @@ client.on("messageReactionAdd", async (reaction, user) => {
     await reaction.message.reply(
         `📅 **Discord Event created!**\nArmy: **${army}**\nTarget: **${target}**`
     );
+    if (command === "rules") {
+
+        const e = new EmbedBuilder()
+            .setColor("#3498DB")
+            .setTitle("📜 CP 24/7 Rules")
+            .setDescription(
+                "Use the fields below to view the Battle, Map, and Server rules."
+            )
+            .addFields(
+                {
+                    name: "⚔️ Battle Rules",
+                    value:
+                        "1. Battles must be scheduled.\n" +
+                        "2. Use valid Discord timestamps.\n" +
+                        "3. Staff approval is required.\n" +
+                        "4. No early attacks.\n" +
+                        "5. Respect the scheduled map.\n" +
+                        "6. No unscheduled reinforcements.\n" +
+                        "7. No exploiting.\n" +
+                        "8. No battle interference.\n" +
+                        "9. Follow battle objectives.\n" +
+                        "10. No fake results.\n" +
+                        "11. Results must be reported.\n" +
+                        "12. Staff may pause or cancel battles.\n" +
+                        "13. No spam scheduling.\n" +
+                        "14. Respect other participants.\n" +
+                        "15. Follow server and map rules.\n" +
+                        "16. Battle results are recorded.\n" +
+                        "17. No manipulating results.\n" +
+                        "18. Special events may have different rules."
+                },
+                {
+                    name: "🌎 Map Rules",
+                    value:
+                        "• No unscheduled battles.\n" +
+                        "• Respect map ownership.\n" +
+                        "• No instant takeovers.\n" +
+                        "• One battle per map.\n" +
+                        "• Battle location must be clear.\n" +
+                        "• No map spamming.\n" +
+                        "• Respect battle times.\n" +
+                        "• Staff decisions are final.\n" +
+                        "• No exploiting map mechanics.\n" +
+                        "• Keep battles fair.\n" +
+                        "• No fake map announcements.\n" +
+                        "• Map status must be updated.\n" +
+                        "• No harassment over map control.\n" +
+                        "• Follow server rules.\n" +
+                        "• Staff may add temporary rules."
+                },
+                {
+                    name: "🛡️ Server Rules",
+                    value:
+                        "1. Respect everyone.\n" +
+                        "2. No spam.\n" +
+                        "3. Keep chats appropriate.\n" +
+                        "4. No advertising.\n" +
+                        "5. Use channels correctly.\n" +
+                        "6. Listen to staff.\n" +
+                        "7. No toxic behavior.\n" +
+                        "8. Protect privacy.\n" +
+                        "9. No impersonation.\n" +
+                        "10. Fair play during events.\n" +
+                        "11. English in main chats.\n" +
+                        "12. No exploits or malicious content.\n" +
+                        "13. Keep usernames appropriate.\n" +
+                        "14. Report problems properly.\n" +
+                        "15. Have fun!"
+                }
+            )
+            .setFooter({
+                text: "CP 24/7 • Please follow all rules"
+            });
+
+        return message.channel.send({
+            embeds: [e]
+}
+ 
 });
 
 if (!process.env.TOKEN)
