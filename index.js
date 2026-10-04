@@ -209,6 +209,11 @@ function award(army,type,result){
  if(!p)return false;
  return addPoints(army,p);
 }
+function award(army,type,result){
+ let p=points(type,result);
+ if(!p)return false;
+ return addPoints(army,p);
+}
 function parseReport(text){
  let lines=text.split("\n").map(x=>x.trim()).filter(Boolean);
  let events=[],cur=null;
