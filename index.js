@@ -50,7 +50,7 @@ const MAP_FILE = "./mapData.json";
 const ARMY_FILE = "./armyData.json";
 
 const INVITE_LINK =
-    "https://discord.gg/YOURINVITE";
+    "https://discord.gg/DdUT2FDCQh";
 
 console.log("CPA Bot starting...");
 const SERVERS = [
