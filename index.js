@@ -130,7 +130,7 @@ function isHeadOfficer(member) {
     );
 }
 const INVITE_LINK =
-    "https://discord.gg/YOURINVITE";
+    "https://discord.gg/DdUT2FDCQh";
 
 let statusIndex = 0;
 
