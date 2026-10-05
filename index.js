@@ -1146,133 +1146,146 @@ client.on(
             );
         }
 
+       
         /* =========================
-           LAND COMMAND
-           ========================= */
+   LAND COMMAND
+   ========================= */
 
-        if (
-            command ===
-            "land"
-        ) {
+if (command === "land") {
 
-            if (
-                !isHeadOfficer(
-                    message
-                )
-            ) {
+    if (!isHeadOfficer(message)) {
+        return message.reply(
+            "❌ Head Officers only."
+        );
+    }
 
-                return message.reply(
-                    "❌ Head Officers only."
-                );
-            }
+    const action = args.shift()?.toLowerCase();
 
-            const action =
-                args
-                    .shift()
-                    ?.toLowerCase();
+    /* =========================
+       ADD LAND
+       ========================= */
 
-            /* ADD */
+    if (action === "add") {
 
-            if (
-                action ===
-                "add"
-            ) {
+        const parts = args
+            .join(" ")
+            .split("|")
+            .map(x => x.trim());
 
-                const [
-                    serverName,
-                    armyName
-                ] = splitParts(
-                    args
-                );
+        const serverName = parts[0];
+        const armyName = parts.slice(1).join(" | ").trim();
 
-                const server =
-                    findServer(
-                        serverName
-                    );
-
-                const army =
-                    findArmy(
-                        armyName
-                    );
-
-                if (
-                    !server ||
-                    !army
-                ) {
-
-                    return message.reply(
-                        "❌ Invalid server or army."
-                    );
-                }
-
-                const previous =
-                    mapData[server];
-
-                mapData[server] =
-                    army;
-
-                saveMap();
-
-                await logAction(
-                    message.guild,
-                    "🗺️ Territory Claimed",
-                    `**Server:** ${server}\n` +
-                    `**Previous Owner:** ${previous}\n` +
-                    `**New Owner:** ${army}\n` +
-                    `**Changed By:** ${message.author.tag}`
-                );
-
-                return message.reply(
-                    `✅ **${server}** is now controlled by **${army}**.`
-                );
-            }
-
-            /* REMOVE */
-
-            if (
-                action ===
-                "remove"
-            ) {
-
-                const server =
-                    findServer(
-                        args.join(" ")
-                    );
-
-                if (!server) {
-
-                    return message.reply(
-                        "❌ Server not found."
-                    );
-                }
-
-                const previous =
-                    mapData[server];
-
-                mapData[server] =
-                    "Freeland";
-
-                saveMap();
-
-                await logAction(
-                    message.guild,
-                    "🏳️ Territory Released",
-                    `**Server:** ${server}\n` +
-                    `**Previous Owner:** ${previous}\n` +
-                    `**New Owner:** Freeland\n` +
-                    `**Changed By:** ${message.author.tag}`
-                );
-
-                return message.reply(
-                    `✅ **${server}** is now Freeland.`
-                );
-            }
-
+        if (!serverName || !armyName) {
             return message.reply(
-                "Use `!land add SERVER | ARMY` or `!land remove SERVER`."
+                "❌ Use:\n`!land add SERVER | ARMY`\n\n" +
+                "Example:\n`!land add Frosty Falls | Army Name`"
             );
         }
 
+        /* Find server */
+        const server = SERVERS.find(
+            s =>
+                s.toLowerCase().trim() ===
+                serverName.toLowerCase().trim()
+        );
+
+        if (!server) {
+            return message.reply(
+                `❌ Server **${serverName}** wasn't found.\n\n` +
+                `Available servers:\n${SERVERS.join(", ")}`
+            );
+        }
+
+        /* Find army */
+        const army = Object.keys(armies).find(
+            name =>
+                name !== "_system" &&
+                name.toLowerCase().trim() ===
+                armyName.toLowerCase().trim()
+        );
+
+        if (!army) {
+            return message.reply(
+                `❌ Army **${armyName}** isn't registered.\n\n` +
+                `Registered armies:\n${
+                    Object.keys(armies)
+                        .filter(name => name !== "_system")
+                        .join(", ") ||
+                    "None"
+                }`
+            );
+        }
+
+        const previousOwner =
+            mapData[server] || "Freeland";
+
+        mapData[server] = army;
+
+        saveMap();
+
+        await logAction(
+            message.guild,
+            "🗺️ Territory Claimed",
+            `**Server:** ${server}\n` +
+            `**Previous Owner:** ${previousOwner}\n` +
+            `**New Owner:** ${army}\n` +
+            `**Changed By:** ${message.author.tag}`
+        );
+
+        return message.reply(
+            `✅ **${server}** is now controlled by **${army}**.`
+        );
+    }
+
+    /* =========================
+       REMOVE LAND
+       ========================= */
+
+    if (action === "remove") {
+
+        const serverName =
+            args.join(" ").trim();
+
+        const server = SERVERS.find(
+            s =>
+                s.toLowerCase().trim() ===
+                serverName.toLowerCase().trim()
+        );
+
+        if (!server) {
+            return message.reply(
+                `❌ Server **${serverName}** wasn't found.`
+            );
+        }
+
+        const previousOwner =
+            mapData[server] || "Freeland";
+
+        mapData[server] = "Freeland";
+
+        saveMap();
+
+        await logAction(
+            message.guild,
+            "🏳️ Territory Released",
+            `**Server:** ${server}\n` +
+            `**Previous Owner:** ${previousOwner}\n` +
+            `**New Owner:** Freeland\n` +
+            `**Changed By:** ${message.author.tag}`
+        );
+
+        return message.reply(
+            `✅ **${server}** has been returned to **Freeland**.`
+        );
+    }
+
+    return message.reply(
+        "Use:\n" +
+        "`!land add SERVER | ARMY`\n" +
+        "`!land remove SERVER`"
+    );
+}
+        
         /* =========================
            BATTLE
            ========================= */
