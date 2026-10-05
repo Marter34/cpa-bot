@@ -8,6 +8,10 @@ const {
 const express = require("express");
 const fs = require("fs");
 
+/* =========================
+   WEB SERVER
+   ========================= */
+
 const app = express();
 
 app.get("/", (req, res) => {
@@ -18,6 +22,10 @@ app.listen(process.env.PORT || 3000, () => {
     console.log("Web server online.");
 });
 
+/* =========================
+   DISCORD CLIENT
+   ========================= */
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -27,25 +35,73 @@ const client = new Client({
         GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.DirectMessages
     ],
-    partials: [Partials.Channel]
+    partials: [
+        Partials.Channel
+    ]
 });
 
 const PREFIX = "!";
+
+/* =========================
+   ROLE IDS
+   ========================= */
 
 const HEAD_OFFICER_ROLE_ID = "1554986440302133268";
 const STAFF_ROLE_ID = "1554986440302133268";
 const EDITOR_ROLE_ID = "1554994344560164865";
 
+/* =========================
+   ENVIRONMENT VARIABLES
+   ========================= */
+
+const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID;
+
+/* =========================
+   DATA FILES
+   ========================= */
+
 const MAP_FILE = "./mapData.json";
 const ARMY_FILE = "./armyData.json";
 
+/* =========================
+   INVITE
+   ========================= */
+
 const INVITE_LINK = "https://discord.gg/dy26j5aqvA";
+
+/* =========================
+   REPORT SYSTEM
+   ========================= */
 
 let reportSessions = {};
 
+/* =========================
+   LOGGING SYSTEM
+   ========================= */
+
+async function logAction(guild, title, description) {
+    if (!guild || !LOG_CHANNEL_ID) return;
+
+    try {
+        const channel = guild.channels.cache.get(LOG_CHANNEL_ID);
+
+        if (!channel) {
+            console.log("⚠️ Log channel not found.");
+            return;
+        }
+
+        await channel.send(
+            `**${title}**\n` +
+            `${description}\n` +
+            `**Time:** <t:${Math.floor(Date.now() / 1000)}:F>`
+        );
+    } catch (error) {
+        console.error("Logging error:", error);
+    }
+}
 
 /* =========================
-   MAP
+   CP 24/7 SERVERS
    ========================= */
 
 const SERVERS = [
@@ -76,6 +132,10 @@ const SERVERS = [
     "Polar Point"
 ];
 
+/* =========================
+   MAP SYSTEM
+   ========================= */
+
 let mapData = {};
 
 if (fs.existsSync(MAP_FILE)) {
@@ -83,7 +143,11 @@ if (fs.existsSync(MAP_FILE)) {
         mapData = JSON.parse(
             fs.readFileSync(MAP_FILE, "utf8")
         );
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not read mapData.json:",
+            error
+        );
         mapData = {};
     }
 }
@@ -95,10 +159,17 @@ for (const server of SERVERS) {
 }
 
 function saveMap() {
-    fs.writeFileSync(
-        MAP_FILE,
-        JSON.stringify(mapData, null, 2)
-    );
+    try {
+        fs.writeFileSync(
+            MAP_FILE,
+            JSON.stringify(mapData, null, 2)
+        );
+    } catch (error) {
+        console.error(
+            "Could not save map:",
+            error
+        );
+    }
 }
 
 function findServer(name) {
@@ -113,9 +184,8 @@ function findServer(name) {
 
 saveMap();
 
-
 /* =========================
-   ARMIES
+   ARMY SYSTEM
    ========================= */
 
 let armies = {};
@@ -125,7 +195,11 @@ if (fs.existsSync(ARMY_FILE)) {
         armies = JSON.parse(
             fs.readFileSync(ARMY_FILE, "utf8")
         );
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not read armyData.json:",
+            error
+        );
         armies = {};
     }
 }
@@ -140,16 +214,25 @@ for (const army in armies) {
         armies[army] = {};
     }
 
-    if (typeof armies[army].points !== "number") {
+    if (
+        typeof armies[army].points !== "number"
+    ) {
         armies[army].points = 1000;
     }
 }
 
 function saveArmies() {
-    fs.writeFileSync(
-        ARMY_FILE,
-        JSON.stringify(armies, null, 2)
-    );
+    try {
+        fs.writeFileSync(
+            ARMY_FILE,
+            JSON.stringify(armies, null, 2)
+        );
+    } catch (error) {
+        console.error(
+            "Could not save armies:",
+            error
+        );
+    }
 }
 
 function findArmy(name) {
@@ -168,14 +251,18 @@ function addPoints(name, amount) {
 
     if (!army) return false;
 
-    armies[army].points =
-        (armies[army].points || 1000) + amount;
+    if (
+        typeof armies[army].points !== "number"
+    ) {
+        armies[army].points = 1000;
+    }
+
+    armies[army].points += amount;
 
     saveArmies();
 
     return true;
 }
-
 
 /* =========================
    MONTHLY RESET
@@ -198,25 +285,34 @@ if (!armies._system) {
     };
 }
 
-function resetMonth() {
-    if (armies._system.month === currentMonth()) {
+if (!armies._system.history) {
+    armies._system.history = {};
+}
+
+function resetMonthlyScores() {
+    const month = currentMonth();
+
+    if (armies._system.month === month) {
         return;
     }
 
-    const oldMonth = armies._system.month;
+    const previousMonth =
+        armies._system.month;
 
-    armies._system.history[oldMonth] =
-        Object.keys(armies)
-            .filter(a => a !== "_system")
-            .sort(
-                (a, b) =>
-                    armies[b].points -
-                    armies[a].points
-            )
-            .map(a => ({
-                name: a,
-                points: armies[a].points
-            }));
+    const ranking = Object.keys(armies)
+        .filter(army => army !== "_system")
+        .sort(
+            (a, b) =>
+                armies[b].points -
+                armies[a].points
+        )
+        .map(army => ({
+            name: army,
+            points: armies[army].points
+        }));
+
+    armies._system.history[previousMonth] =
+        ranking;
 
     for (const army in armies) {
         if (army !== "_system") {
@@ -224,15 +320,21 @@ function resetMonth() {
         }
     }
 
-    armies._system.month = currentMonth();
+    armies._system.month = month;
 
     saveArmies();
+
+    console.log(
+        "Monthly army scores have been reset."
+    );
 }
 
-resetMonth();
+resetMonthlyScores();
 
-setInterval(resetMonth, 3600000);
-
+setInterval(
+    resetMonthlyScores,
+    60 * 60 * 1000
+);
 
 /* =========================
    SCORING
@@ -255,45 +357,69 @@ const SCORE = {
     fake: -25
 };
 
-function points(type, result) {
+function calculatePoints(type, result) {
 
     if (type === "battle") {
         return SCORE[result] ?? 0;
     }
 
     if (type === "tournament") {
-        return (
-            SCORE.part +
-            (
-                result === "win"
-                    ? SCORE.twin
-                    : result === "runner"
-                        ? SCORE.runner
-                        : 0
-            )
-        );
+        let total = SCORE.part;
+
+        if (result === "win") {
+            total += SCORE.twin;
+        }
+
+        if (result === "runner") {
+            total += SCORE.runner;
+        }
+
+        return total;
     }
 
-    if (
-        type === "invasion" ||
-        type === "defense"
-    ) {
-        return 10;
+    if (type === "invasion") {
+        return SCORE.invasion;
     }
 
-    return SCORE[type] ?? 0;
+    if (type === "defense") {
+        return SCORE.defense;
+    }
+
+    if (type === "noshow") {
+        return SCORE.noshow;
+    }
+
+    if (type === "rule") {
+        return SCORE.rule;
+    }
+
+    if (type === "fake") {
+        return SCORE.fake;
+    }
+
+    return 0;
 }
 
-function award(army, type, result) {
-    const amount = points(type, result);
+function awardPoints(
+    army,
+    type,
+    result
+) {
+    const amount =
+        calculatePoints(
+            type,
+            result
+        );
 
     if (!amount) {
         return false;
     }
 
-    return addPoints(army, amount);
+    return addPoints(
+        army,
+        amount
+    );
 }
-
 
 /* =========================
    REPORT PARSER
@@ -336,15 +462,26 @@ function parseReport(text) {
         events.push(current);
     }
 
-    return events;
+    return events.map(event => ({
+        name: event.name,
+        text: event.text.join("\n")
+    }));
 }
 
-function findReportArmy(event) {
+/* =========================
+   FIND ARMY IN REPORT
+   ========================= */
 
-    const names = Object.keys(armies)
-        .filter(a => a !== "_system");
+function findArmyInReport(event) {
 
-    return names.find(
+    const availableArmies =
+        Object.keys(armies)
+            .filter(
+                army =>
+                    army !== "_system"
+            );
+
+    return availableArmies.find(
         army =>
             event.text
                 .toLowerCase()
@@ -354,6 +491,10 @@ function findReportArmy(event) {
     );
 }
 
+/* =========================
+   FINISH REPORT EVENT
+   ========================= */
+
 async function finishEvent(
     message,
     session,
@@ -362,20 +503,29 @@ async function finishEvent(
 ) {
 
     const event =
-        session.events[session.index];
+        session.events[
+            session.index
+        ];
 
-    const army = findReportArmy(event);
+    const army =
+        findArmyInReport(event);
 
     if (!army) {
 
         return message.author.send(
             `⚠️ I couldn't find the army in **${event.name}**.\n` +
-            "Make sure the army is registered."
+            `Make sure the army is registered.`
         );
     }
 
+    const amount =
+        calculatePoints(
+            type,
+            result
+        );
+
     const success =
-        award(
+        awardPoints(
             army,
             type,
             result
@@ -388,8 +538,16 @@ async function finishEvent(
         );
     }
 
-    const amount =
-        points(type, result);
+    await logAction(
+        message.guild,
+        "📊 Report Event Scored",
+        `**Army:** ${army}\n` +
+        `**Event:** ${event.name}\n` +
+        `**Type:** ${type}\n` +
+        `**Result:** ${result || "N/A"}\n` +
+        `**Points:** ${amount >= 0 ? "+" : ""}${amount}\n` +
+        `**Reported By:** ${message.author.tag}`
+    );
 
     session.index++;
 
@@ -405,160 +563,179 @@ async function finishEvent(
         return message.author.send(
             `✅ Report processed!\n` +
             `**${army}** received ` +
-            `${amount >= 0 ? "+" : ""}${amount} points.`
+            `**${amount >= 0 ? "+" : ""}${amount} points**.`
         );
     }
 
     session.step = "type";
 
-    return message.author.send(
-        `✅ **${event.name}** processed.\n\n` +
+    await message.author.send(
+        `✅ **${event.name}**: ` +
+        `${amount >= 0 ? "+" : ""}${amount} points.\n\n` +
         `Next event: **${session.events[session.index].name}**\n` +
-        "Type: battle, tournament, invasion, " +
-        "defense, noshow, rule, or fake"
+        `Type: battle, tournament, invasion, defense, noshow, rule, or fake`
     );
 }
 
-
 /* =========================
-   REPORT DMS
+   REPORT / DM SYSTEM
    ========================= */
 
 client.on(
     "messageCreate",
     async message => {
 
-        if (message.author.bot) return;
-
-        if (message.guild) return;
-
-        let session =
-            reportSessions[
-                message.author.id
-            ];
-
-        if (
-            message.content
-                .toLowerCase()
-                .trim() === "!report"
-        ) {
-
-            reportSessions[
-                message.author.id
-            ] = {
-                step: "report"
-            };
-
-            return message.author.send(
-                "📋 Send your normal weekly report now."
-            );
+        if (message.author.bot) {
+            return;
         }
 
-        if (!session) return;
+        if (!message.guild) {
 
-        if (session.step === "report") {
-
-            session.events =
-                parseReport(
-                    message.content
-                );
-
-            if (!session.events.length) {
-
-                return message.author.send(
-                    "❌ I couldn't find any numbered events.\n" +
-                    "Please send the report again."
-                );
-            }
-
-            session.index = 0;
-            session.step = "type";
-
-            return message.author.send(
-                `Event 1: **${session.events[0].name}**\n\n` +
-                "Type: battle, tournament, invasion, " +
-                "defense, noshow, rule, or fake"
-            );
-        }
-
-        if (session.step === "type") {
-
-            const type =
-                message.content
-                    .toLowerCase()
-                    .trim();
-
-            const validTypes = [
-                "battle",
-                "tournament",
-                "invasion",
-                "defense",
-                "noshow",
-                "rule",
-                "fake"
-            ];
-
-            if (!validTypes.includes(type)) {
-
-                return message.author.send(
-                    "❌ Use: battle, tournament, invasion, " +
-                    "defense, noshow, rule, or fake."
-                );
-            }
-
-            session.type = type;
-
-            if (type === "battle") {
-
-                session.step = "result";
-
-                return message.author.send(
-                    "Battle result?\n" +
-                    "**win, loss, or tie**"
-                );
-            }
-
-            return finishEvent(
-                message,
-                session,
-                type,
-                null
-            );
-        }
-
-        if (session.step === "result") {
-
-            const result =
-                message.content
-                    .toLowerCase()
-                    .trim();
+            const session =
+                reportSessions[
+                    message.author.id
+                ];
 
             if (
-                ![
-                    "win",
-                    "loss",
-                    "tie"
-                ].includes(result)
+                message.content
+                    .toLowerCase()
+                    .trim() ===
+                "!report"
             ) {
 
+                reportSessions[
+                    message.author.id
+                ] = {
+                    step: "report"
+                };
+
                 return message.author.send(
-                    "❌ Use **win**, **loss**, or **tie**."
+                    "📋 Send your normal weekly report now."
                 );
             }
 
-            return finishEvent(
-                message,
-                session,
-                "battle",
-                result
-            );
+            if (!session) {
+                return;
+            }
+
+            if (
+                session.step ===
+                "report"
+            ) {
+
+                session.events =
+                    parseReport(
+                        message.content
+                    );
+
+                if (
+                    !session.events.length
+                ) {
+
+                    return message.author.send(
+                        "❌ I couldn't find any numbered events."
+                    );
+                }
+
+                session.index = 0;
+                session.step = "type";
+
+                return message.author.send(
+                    `Event 1: **${session.events[0].name}**\n` +
+                    "Type: battle, tournament, invasion, defense, noshow, rule, or fake"
+                );
+            }
+
+            if (
+                session.step ===
+                "type"
+            ) {
+
+                const type =
+                    message.content
+                        .toLowerCase()
+                        .trim();
+
+                const validTypes = [
+                    "battle",
+                    "tournament",
+                    "invasion",
+                    "defense",
+                    "noshow",
+                    "rule",
+                    "fake"
+                ];
+
+                if (
+                    !validTypes.includes(
+                        type
+                    )
+                ) {
+
+                    return message.author.send(
+                        "❌ Invalid type.\n" +
+                        "Use: battle, tournament, invasion, defense, noshow, rule, or fake."
+                    );
+                }
+
+                session.type = type;
+
+                if (
+                    type === "battle"
+                ) {
+
+                    session.step =
+                        "result";
+
+                    return message.author.send(
+                        "Battle result? **win, loss, or tie**"
+                    );
+                }
+
+                return finishEvent(
+                    message,
+                    session,
+                    type,
+                    null
+                );
+            }
+
+            if (
+                session.step ===
+                "result"
+            ) {
+
+                const result =
+                    message.content
+                        .toLowerCase()
+                        .trim();
+
+                if (
+                    ![
+                        "win",
+                        "loss",
+                        "tie"
+                    ].includes(result)
+                ) {
+
+                    return message.author.send(
+                        "❌ Use **win**, **loss**, or **tie**."
+                    );
+                }
+
+                return finishEvent(
+                    message,
+                    session,
+                    "battle",
+                    result
+                );
+            }
         }
     }
 );
 
-
 /* =========================
-   PERMISSION HELPERS
+   PERMISSIONS
    ========================= */
 
 function isHeadOfficer(message) {
@@ -578,6 +755,10 @@ function isStaff(message) {
     );
 }
 
+/* =========================
+   PIPE SPLITTER
+   ========================= */
+
 function splitParts(args) {
 
     return args
@@ -586,81 +767,115 @@ function splitParts(args) {
         .map(x => x.trim());
 }
 
-
 /* =========================
-   COMMANDS
+   GUILD COMMANDS
    ========================= */
 
 client.on(
     "messageCreate",
     async message => {
 
-        if (message.author.bot) return;
-
         if (
+            message.author.bot ||
             !message.guild ||
-            !message.content.startsWith(PREFIX)
+            !message.content.startsWith(
+                PREFIX
+            )
         ) {
             return;
         }
 
         const args =
             message.content
-                .slice(PREFIX.length)
+                .slice(
+                    PREFIX.length
+                )
                 .trim()
                 .split(/\s+/);
 
         const command =
-            args.shift()?.toLowerCase();
+            args
+                .shift()
+                ?.toLowerCase();
 
-        if (!command) return;
+        if (!command) {
+            return;
+        }
 
+        /* =========================
+           HELP
+           ========================= */
 
-        /* HELP */
-
-        if (command === "help") {
+        if (
+            command ===
+            "help"
+        ) {
 
             return message.reply(
-                "**CP 24/7 BOT**\n\n" +
-                "`!report`\n" +
+                "**📖 CP 24/7 BOT COMMANDS**\n\n" +
+
+                "**General**\n" +
+                "`!help`\n" +
                 "`!rules`\n" +
                 "`!map`\n" +
                 "`!armies`\n" +
                 "`!top10`\n" +
-                "`!lastmonth`\n" +
-                "`!army register`\n" +
-                "`!army remove`\n" +
-                "`!land add`\n" +
-                "`!land remove`\n" +
-                "`!battle`\n" +
-                "`!invasion`\n" +
-                "`!promote`\n" +
-                "`!demote`\n" +
-                "`!news`"
+                "`!lastmonth`\n\n" +
+
+                "**Army Management**\n" +
+                "`!army register NAME | HEX | LINK | LEADERS`\n" +
+                "`!army remove NAME`\n\n" +
+
+                "**Map Management**\n" +
+                "`!land add SERVER | ARMY`\n" +
+                "`!land remove SERVER`\n\n" +
+
+                "**Military**\n" +
+                "`!battle ARMY TIME OPPONENT`\n" +
+                "`!invasion ARMY TIME SERVER`\n\n" +
+
+                "**Staff**\n" +
+                "`!promote @USER NEW | OLD`\n" +
+                "`!demote @USER NEW | OLD`\n\n" +
+
+                "**News**\n" +
+                "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
+
+                "**Reports**\n" +
+                "`!report` — Use this in DMs."
             );
         }
 
+        /* =========================
+           RULES
+           ========================= */
 
-        /* RULES */
-
-        if (command === "rules") {
+        if (
+            command ===
+            "rules"
+        ) {
 
             return message.reply(
-                "**📜 MAP RULES**\n" +
-                "Respect territory and other armies.\n\n" +
-
-                "**⚔️ BATTLE RULES**\n" +
-                "No cheating, exploiting, or fake attendance.\n\n" +
-
-                "**💬 SERVER RULES**\n" +
-                "No spam, harassment, or inappropriate content."
+                "**📜 CP 24/7 RULES**\n\n" +
+                "1. Respect everyone.\n" +
+                "2. No harassment or bullying.\n" +
+                "3. No spam.\n" +
+                "4. No cheating.\n" +
+                "5. No fake attendance.\n" +
+                "6. Follow officer instructions.\n" +
+                "7. Keep events organized.\n" +
+                "8. Do not exploit bots or systems."
             );
         }
 
+        /* =========================
+           MAP
+           ========================= */
 
-        /* MAP */
-
-        if (command === "map") {
+        if (
+            command ===
+            "map"
+        ) {
 
             return message.reply(
                 SERVERS
@@ -672,16 +887,21 @@ client.on(
             );
         }
 
+        /* =========================
+           ARMIES
+           ========================= */
 
-        /* ARMIES */
-
-        if (command === "armies") {
+        if (
+            command ===
+            "armies"
+        ) {
 
             const list =
                 Object.keys(armies)
                     .filter(
                         army =>
-                            army !== "_system"
+                            army !==
+                            "_system"
                     )
                     .map(
                         army =>
@@ -694,16 +914,21 @@ client.on(
             );
         }
 
+        /* =========================
+           TOP 10
+           ========================= */
 
-        /* TOP 10 */
-
-        if (command === "top10") {
+        if (
+            command ===
+            "top10"
+        ) {
 
             const top =
                 Object.keys(armies)
                     .filter(
                         army =>
-                            army !== "_system"
+                            army !==
+                            "_system"
                     )
                     .sort(
                         (a, b) =>
@@ -723,31 +948,39 @@ client.on(
             );
         }
 
+        /* =========================
+           LAST MONTH
+           ========================= */
 
-        /* LAST MONTH */
-
-        if (command === "lastmonth") {
+        if (
+            command ===
+            "lastmonth"
+        ) {
 
             const history =
-                armies._system.history;
+                armies._system
+                    ?.history || {};
 
             const months =
-                Object.keys(history);
+                Object.keys(
+                    history
+                );
 
             if (!months.length) {
 
                 return message.reply(
-                    "❌ No previous month saved yet."
+                    "No previous month has been saved yet."
                 );
             }
 
-            const last =
+            const previous =
                 history[
                     months[months.length - 1]
                 ];
 
             return message.reply(
-                last
+                `**📅 ${months[months.length - 1]} Rankings**\n\n` +
+                previous
                     .map(
                         (army, index) =>
                             `**${index + 1}. ${army.name}** — ${army.points}`
@@ -756,32 +989,51 @@ client.on(
             );
         }
 
+        /* =========================
+           ARMY COMMAND
+           ========================= */
 
-        /* ARMY COMMAND */
+        if (
+            command ===
+            "army"
+        ) {
 
-        if (command === "army") {
-
-            if (!isHeadOfficer(message)) {
+            if (
+                !isHeadOfficer(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Head Officers only."
                 );
             }
 
-            const subcommand =
-                args.shift()?.toLowerCase();
-
+            const action =
+                args
+                    .shift()
+                    ?.toLowerCase();
 
             /* REGISTER */
 
-            if (subcommand === "register") {
+            if (
+                action ===
+                "register"
+            ) {
 
                 const [
                     name,
                     hex,
                     link,
-                    leaders
-                ] = splitParts(args);
+                    ...leaderParts
+                ] = splitParts(
+                    args
+                );
+
+                const leaders =
+                    leaderParts.join(
+                        " | "
+                    );
 
                 if (
                     !name ||
@@ -792,42 +1044,79 @@ client.on(
 
                     return message.reply(
                         "Usage:\n" +
-                        "`!army register NAME | HEX | LINK | LEADERS`"
+                        "`!army register NAME | #HEX | LINK | LEADERS`"
                     );
                 }
 
-                if (findArmy(name)) {
+                if (
+                    findArmy(name)
+                ) {
 
                     return message.reply(
                         "❌ That army is already registered."
                     );
                 }
 
+                if (
+                    !/^#[0-9A-Fa-f]{6}$/.test(
+                        hex
+                    )
+                ) {
+
+                    return message.reply(
+                        "❌ HEX must look like `#3498DB`."
+                    );
+                }
+
+                if (
+                    !link.startsWith(
+                        "http"
+                    )
+                ) {
+
+                    return message.reply(
+                        "❌ Please provide a valid Discord link."
+                    );
+                }
+
                 armies[name] = {
-                    hex: hex,
-                    link: link,
-                    leaders: leaders,
-                    points: 1000
+                    hex,
+                    link,
+                    leaders,
+                    points: 1000,
+                    registeredBy:
+                        message.author.id,
+                    registeredAt:
+                        new Date().toISOString()
                 };
 
                 saveArmies();
 
+                await logAction(
+                    message.guild,
+                    "🏴 Army Registered",
+                    `**Army:** ${name}\n` +
+                    `**HEX:** ${hex}\n` +
+                    `**Leaders:** ${leaders}\n` +
+                    `**Registered By:** ${message.author.tag}`
+                );
+
                 return message.reply(
-                    `✅ **${name}** registered!\n` +
-                    `Starting score: **1,000 points**`
+                    `✅ **${name}** registered with **1,000 points**.`
                 );
             }
 
-
             /* REMOVE */
 
-            if (subcommand === "remove") {
-
-                const name =
-                    args.join(" ").trim();
+            if (
+                action ===
+                "remove"
+            ) {
 
                 const army =
-                    findArmy(name);
+                    findArmy(
+                        args.join(" ")
+                    );
 
                 if (!army) {
 
@@ -840,6 +1129,13 @@ client.on(
 
                 saveArmies();
 
+                await logAction(
+                    message.guild,
+                    "🗑️ Army Removed",
+                    `**Army:** ${army}\n` +
+                    `**Removed By:** ${message.author.tag}`
+                );
+
                 return message.reply(
                     `✅ **${army}** removed.`
                 );
@@ -850,53 +1146,93 @@ client.on(
             );
         }
 
+        /* =========================
+           LAND COMMAND
+           ========================= */
 
-        /* LAND */
+        if (
+            command ===
+            "land"
+        ) {
 
-        if (command === "land") {
-
-            if (!isHeadOfficer(message)) {
+            if (
+                !isHeadOfficer(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Head Officers only."
                 );
             }
 
-            const subcommand =
-                args.shift()?.toLowerCase();
+            const action =
+                args
+                    .shift()
+                    ?.toLowerCase();
 
+            /* ADD */
 
-            if (subcommand === "add") {
+            if (
+                action ===
+                "add"
+            ) {
 
                 const [
                     serverName,
                     armyName
-                ] = splitParts(args);
+                ] = splitParts(
+                    args
+                );
 
                 const server =
-                    findServer(serverName);
+                    findServer(
+                        serverName
+                    );
 
                 const army =
-                    findArmy(armyName);
+                    findArmy(
+                        armyName
+                    );
 
-                if (!server || !army) {
+                if (
+                    !server ||
+                    !army
+                ) {
 
                     return message.reply(
                         "❌ Invalid server or army."
                     );
                 }
 
-                mapData[server] = army;
+                const previous =
+                    mapData[server];
+
+                mapData[server] =
+                    army;
 
                 saveMap();
+
+                await logAction(
+                    message.guild,
+                    "🗺️ Territory Claimed",
+                    `**Server:** ${server}\n` +
+                    `**Previous Owner:** ${previous}\n` +
+                    `**New Owner:** ${army}\n` +
+                    `**Changed By:** ${message.author.tag}`
+                );
 
                 return message.reply(
                     `✅ **${server}** is now controlled by **${army}**.`
                 );
             }
 
+            /* REMOVE */
 
-            if (subcommand === "remove") {
+            if (
+                action ===
+                "remove"
+            ) {
 
                 const server =
                     findServer(
@@ -910,9 +1246,22 @@ client.on(
                     );
                 }
 
-                mapData[server] = "Freeland";
+                const previous =
+                    mapData[server];
+
+                mapData[server] =
+                    "Freeland";
 
                 saveMap();
+
+                await logAction(
+                    message.guild,
+                    "🏳️ Territory Released",
+                    `**Server:** ${server}\n` +
+                    `**Previous Owner:** ${previous}\n` +
+                    `**New Owner:** Freeland\n` +
+                    `**Changed By:** ${message.author.tag}`
+                );
 
                 return message.reply(
                     `✅ **${server}** is now Freeland.`
@@ -920,16 +1269,24 @@ client.on(
             }
 
             return message.reply(
-                "Use `!land add` or `!land remove`."
+                "Use `!land add SERVER | ARMY` or `!land remove SERVER`."
             );
         }
 
+        /* =========================
+           BATTLE
+           ========================= */
 
-        /* BATTLE */
+        if (
+            command ===
+            "battle"
+        ) {
 
-        if (command === "battle") {
-
-            if (!isStaff(message)) {
+            if (
+                !isStaff(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Staff only."
@@ -937,37 +1294,72 @@ client.on(
             }
 
             const army =
-                findArmy(args[0]);
+                args[0];
 
-            const timestamp =
+            const time =
                 args[1];
 
             const opponent =
-                args.slice(2).join(" ");
+                args
+                    .slice(2)
+                    .join(" ");
 
             if (
                 !army ||
-                !timestamp ||
+                !time ||
                 !opponent
             ) {
 
                 return message.reply(
-                    "Usage:\n" +
-                    "`!battle ARMY TIMESTAMP OPPONENT`"
+                    "Usage: `!battle ARMY TIME OPPONENT`"
                 );
             }
 
-            return message.reply(
-                `⚔️ Battle created for **${army}** against **${opponent}**.`
+            const embed = {
+                color: 0x3498DB,
+                title: "⚔️ Battle Notice",
+                description:
+                    `**Army:** ${army}\n` +
+                    `**Time:** ${time}\n` +
+                    `**Opponent:** ${opponent}`
+            };
+
+            const msg =
+                await message.channel.send({
+                    content:
+                        `<@&${STAFF_ROLE_ID}>`,
+                    embeds: [embed]
+                });
+
+            await msg.react("✅");
+            await msg.react("❌");
+
+            await logAction(
+                message.guild,
+                "⚔️ Battle Created",
+                `**Army:** ${army}\n` +
+                `**Time:** ${time}\n` +
+                `**Opponent:** ${opponent}\n` +
+                `**Created By:** ${message.author.tag}`
             );
+
+            return;
         }
 
+        /* =========================
+           INVASION
+           ========================= */
 
-        /* INVASION */
+        if (
+            command ===
+            "invasion"
+        ) {
 
-        if (command === "invasion") {
-
-            if (!isStaff(message)) {
+            if (
+                !isStaff(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Staff only."
@@ -975,39 +1367,72 @@ client.on(
             }
 
             const army =
-                findArmy(args[0]);
+                args[0];
 
-            const timestamp =
+            const time =
                 args[1];
 
             const server =
-                findServer(
-                    args.slice(2).join(" ")
-                );
+                args
+                    .slice(2)
+                    .join(" ");
 
             if (
                 !army ||
-                !timestamp ||
+                !time ||
                 !server
             ) {
 
                 return message.reply(
-                    "Usage:\n" +
-                    "`!invasion ARMY TIMESTAMP SERVER`"
+                    "Usage: `!invasion ARMY TIME SERVER`"
                 );
             }
 
-            return message.reply(
-                `🚨 Invasion created for **${army}** at **${server}**.`
+            const embed = {
+                color: 0xFF0000,
+                title: "⚔️ Invasion Notice",
+                description:
+                    `**Army:** ${army}\n` +
+                    `**Time:** ${time}\n` +
+                    `**Server:** ${server}`
+            };
+
+            const msg =
+                await message.channel.send({
+                    content:
+                        `<@&${STAFF_ROLE_ID}>`,
+                    embeds: [embed]
+                });
+
+            await msg.react("✅");
+            await msg.react("❌");
+
+            await logAction(
+                message.guild,
+                "⚔️ Invasion Created",
+                `**Army:** ${army}\n` +
+                `**Time:** ${time}\n` +
+                `**Server:** ${server}\n` +
+                `**Created By:** ${message.author.tag}`
             );
+
+            return;
         }
 
+        /* =========================
+           PROMOTE / DEMOTE
+           ========================= */
 
-        /* PROMOTE */
+        if (
+            command === "promote" ||
+            command === "demote"
+        ) {
 
-        if (command === "promote") {
-
-            if (!isHeadOfficer(message)) {
+            if (
+                !isHeadOfficer(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Head Officers only."
@@ -1020,35 +1445,35 @@ client.on(
             if (!member) {
 
                 return message.reply(
-                    "Usage: `!promote @USER NEW | OLD`"
+                    `Usage: \`!${command} @USER NEW | OLD\``
                 );
             }
 
-            const text =
+            const cleanArgs =
                 args
                     .filter(
                         x =>
-                            !x.includes(
-                                member.id
-                            )
+                            !x.startsWith("<@")
                     )
-                    .join(" ");
-
-            const [
-                newRoleName,
-                oldRoleName
-            ] =
-                text
+                    .join(" ")
                     .split("|")
                     .map(
                         x => x.trim()
                     );
 
+            const newRoleName =
+                cleanArgs[0];
+
+            const oldRoleName =
+                cleanArgs[1];
+
             const newRole =
                 message.guild.roles.cache.find(
                     role =>
-                        role.name.toLowerCase() ===
-                        newRoleName?.toLowerCase()
+                        role.name
+                            .toLowerCase() ===
+                        newRoleName
+                            ?.toLowerCase()
                 );
 
             if (!newRole) {
@@ -1058,15 +1483,19 @@ client.on(
                 );
             }
 
-            await member.roles.add(newRole);
+            await member.roles.add(
+                newRole
+            );
 
             if (oldRoleName) {
 
                 const oldRole =
                     message.guild.roles.cache.find(
                         role =>
-                            role.name.toLowerCase() ===
-                            oldRoleName.toLowerCase()
+                            role.name
+                                .toLowerCase() ===
+                            oldRoleName
+                                .toLowerCase()
                     );
 
                 if (oldRole) {
@@ -1076,96 +1505,39 @@ client.on(
                 }
             }
 
+            await logAction(
+                message.guild,
+                command === "promote"
+                    ? "⬆️ Member Promoted"
+                    : "⬇️ Member Demoted",
+                `**Member:** ${member.user.tag}\n` +
+                `**New Role:** ${newRole.name}\n` +
+                `**Changed By:** ${message.author.tag}`
+            );
+
             return message.reply(
-                `✅ ${member} promoted to **${newRole.name}**.`
+                `✅ ${member} ${
+                    command === "promote"
+                        ? "promoted"
+                        : "demoted"
+                } to **${newRole.name}**.`
             );
         }
 
+        /* =========================
+           NEWS
+           ========================= */
 
-        /* DEMOTE */
+        if (
+            command ===
+            "news"
+        ) {
 
-        if (command === "demote") {
-
-            if (!isHeadOfficer(message)) {
-
-                return message.reply(
-                    "❌ Head Officers only."
-                );
-            }
-
-            const member =
-                message.mentions.members.first();
-
-            if (!member) {
-
-                return message.reply(
-                    "Usage: `!demote @USER NEW | OLD`"
-                );
-            }
-
-            const text =
-                args
-                    .filter(
-                        x =>
-                            !x.includes(
-                                member.id
-                            )
-                    )
-                    .join(" ");
-
-            const [
-                newRoleName,
-                oldRoleName
-            ] =
-                text
-                    .split("|")
-                    .map(
-                        x => x.trim()
-                    );
-
-            const newRole =
-                message.guild.roles.cache.find(
-                    role =>
-                        role.name.toLowerCase() ===
-                        newRoleName?.toLowerCase()
-                );
-
-            if (!newRole) {
-
-                return message.reply(
-                    "❌ New role not found."
-                );
-            }
-
-            await member.roles.add(newRole);
-
-            if (oldRoleName) {
-
-                const oldRole =
-                    message.guild.roles.cache.find(
-                        role =>
-                            role.name.toLowerCase() ===
-                            oldRoleName.toLowerCase()
-                    );
-
-                if (oldRole) {
-                    await member.roles.remove(
-                        oldRole
-                    );
-                }
-            }
-
-            return message.reply(
-                `✅ ${member} demoted to **${newRole.name}**.`
-            );
-        }
-
-
-        /* NEWS */
-
-        if (command === "news") {
-
-            if (!isHeadOfficer(message)) {
+            if (
+                !isHeadOfficer(
+                    message
+                )
+            ) {
 
                 return message.reply(
                     "❌ Head Officers only."
@@ -1177,7 +1549,9 @@ client.on(
                 article,
                 author,
                 link
-            ] = splitParts(args);
+            ] = splitParts(
+                args
+            );
 
             if (
                 !headline ||
@@ -1186,21 +1560,180 @@ client.on(
             ) {
 
                 return message.reply(
-                    "Usage:\n" +
-                    "`!news HEADLINE | ARTICLE | AUTHOR | LINK`"
+                    "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
                 );
             }
 
-            return message.channel.send(
-                `📰 **${headline}**\n\n` +
-                `${article}\n\n` +
-                `— ${author}` +
-                (link ? `\n${link}` : "")
+            const embed = {
+                color: 0x3498DB,
+                title:
+                    `📰 ${headline}`,
+                description:
+                    article,
+                footer: {
+                    text:
+                        `By ${author}`
+                }
+            };
+
+            if (link) {
+                embed.url = link;
+            }
+
+            await message.channel.send({
+                embeds: [embed]
+            });
+
+            await logAction(
+                message.guild,
+                "📰 News Published",
+                `**Headline:** ${headline}\n` +
+                `**Author:** ${author}\n` +
+                `**Published By:** ${message.author.tag}`
             );
+
+            return;
         }
     }
 );
 
+/* =========================
+   COMMAND LOGGING
+   ========================= */
+
+client.on(
+    "messageCreate",
+    async message => {
+
+        if (
+            message.author.bot ||
+            !message.guild ||
+            !message.content.startsWith(
+                PREFIX
+            )
+        ) {
+            return;
+        }
+
+        await logAction(
+            message.guild,
+            "🤖 Command Used",
+            `**User:** ${message.author.tag}\n` +
+            `**Channel:** ${message.channel}\n` +
+            `**Command:** \`${message.content}\``
+        );
+    }
+);
+
+/* =========================
+   MEMBER JOIN LOGGING
+   ========================= */
+
+client.on(
+    "guildMemberAdd",
+    async member => {
+
+        await logAction(
+            member.guild,
+            "📥 Member Joined",
+            `**User:** ${member.user.tag}\n` +
+            `**ID:** ${member.id}`
+        );
+    }
+);
+
+/* =========================
+   MEMBER LEAVE LOGGING
+   ========================= */
+
+client.on(
+    "guildMemberRemove",
+    async member => {
+
+        await logAction(
+            member.guild,
+            "📤 Member Left",
+            `**User:** ${member.user.tag}\n` +
+            `**ID:** ${member.id}`
+        );
+    }
+);
+
+/* =========================
+   MESSAGE DELETE LOGGING
+   ========================= */
+
+client.on(
+    "messageDelete",
+    async message => {
+
+        if (
+            !message.guild ||
+            message.author?.bot
+        ) {
+            return;
+        }
+
+        await logAction(
+            message.guild,
+            "🗑️ Message Deleted",
+            `**User:** ${
+                message.author?.tag ||
+                "Unknown"
+            }\n` +
+            `**Channel:** ${message.channel}\n` +
+            `**Message:** ${
+                message.content ||
+                "Unknown"
+            }`
+        );
+    }
+);
+
+/* =========================
+   MESSAGE EDIT LOGGING
+   ========================= */
+
+client.on(
+    "messageUpdate",
+    async (
+        oldMessage,
+        newMessage
+    ) => {
+
+        if (
+            !newMessage.guild ||
+            newMessage.author?.bot
+        ) {
+            return;
+        }
+
+        if (
+            oldMessage.content ===
+            newMessage.content
+        ) {
+            return;
+        }
+
+        await logAction(
+            newMessage.guild,
+            "✏️ Message Edited",
+            `**User:** ${
+                newMessage.author?.tag ||
+                "Unknown"
+            }\n` +
+            `**Channel:** ${newMessage.channel}\n` +
+            `**Before:** ${
+                oldMessage.content ||
+                "Unknown"
+            }\n` +
+            `**After:** ${
+                newMessage.content ||
+                "Unknown"
+            }`
+        );
+    }
+);
 
 /* =========================
    BOT STATUS
@@ -1212,27 +1745,31 @@ const statusMessages = [
     INVITE_LINK
 ];
 
-setInterval(() => {
+setInterval(
+    () => {
 
-    if (!client.user) return;
-
-    const status =
-        statusMessages[
-            Math.floor(
-                Date.now() / 30000
-            ) %
-            statusMessages.length
-        ];
-
-    client.user.setActivity(
-        status,
-        {
-            type: ActivityType.Playing
+        if (!client.user) {
+            return;
         }
-    );
 
-}, 30000);
+        const status =
+            statusMessages[
+                Math.floor(
+                    Date.now() / 30000
+                ) %
+                statusMessages.length
+            ];
 
+        client.user.setActivity(
+            status,
+            {
+                type:
+                    ActivityType.Playing
+            }
+        );
+    },
+    30000
+);
 
 /* =========================
    READY
@@ -1243,18 +1780,29 @@ client.once(
     () => {
 
         console.log(
+            "================================"
+        );
+
+        console.log(
             `Logged in as ${client.user.tag}`
         );
 
         console.log(
-            `Serving ${client.guilds.cache.size} server(s).`
+            `Servers: ${client.guilds.cache.size}`
+        );
+
+        console.log(
+            "Logging system enabled."
+        );
+
+        console.log(
+            "================================"
         );
     }
 );
 
-
 /* =========================
-   LOGIN
+   TOKEN CHECK
    ========================= */
 
 if (!process.env.TOKEN) {
@@ -1266,4 +1814,10 @@ if (!process.env.TOKEN) {
     process.exit(1);
 }
 
-client.login(process.env.TOKEN);
+/* =========================
+   LOGIN
+   ========================= */
+
+client.login(
+    process.env.TOKEN
+);
