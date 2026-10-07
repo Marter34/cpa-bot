@@ -42,8 +42,14 @@ const SERVERS = [
   "Winter Wave","Frosty Harbor","Icebound","Snowstorm","Polar Point"
 ];
 
-const MAP_FILE = "./mapData.json";
-const ARMY_FILE = "./armyData.json";
+const DATA_DIR = "/data";
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const MAP_FILE = `${DATA_DIR}/mapData.json`;
+const ARMY_FILE = `${DATA_DIR}/armyData.json`;
 
 function load(file, fallback) {
   try {
@@ -329,22 +335,51 @@ client.on("messageCreate", async message => {
       if (army(name))
         return message.reply("❌ That army already exists.");
 
-      armies[name] = {
-        points: 1000,
-        hex: parts[1] || "#000000",
-        link: parts[2] || "",
-        leaders: parts[3] || "",
-        land: []
-      };
+     if (action === "register") {
+  const parts = args.join(" ").split("|").map(x => x.trim());
 
-      save();
+  if (!parts[0])
+    return message.reply(
+      "Usage: `!army register NAME | HEX | LINK | LEADERS`"
+    );
 
-      await log(`🪖 Army registered: ${name}`);
+  const name = parts[0];
 
-      return message.reply(
-        `✅ **${name}** registered with 1000 points.`
-      );
-    }
+  if (army(name))
+    return message.reply("❌ That army already exists.");
+
+  // Create Discord role
+  let role = message.guild.roles.cache.find(
+    r => r.name.toLowerCase() === name.toLowerCase()
+  );
+
+  if (!role) {
+    role = await message.guild.roles.create({
+      name: name,
+      color: parts[1] || "#000000",
+      reason: `CP 24/7 Army: ${name}`
+    });
+  }
+
+  armies[name] = {
+    points: 1000,
+    hex: parts[1] || "#000000",
+    link: parts[2] || "",
+    leaders: parts[3] || "",
+    land: [],
+    roleId: role.id
+  };
+
+  save();
+
+  await log(`🪖 Army registered: ${name} | Role: ${role.id}`);
+
+  return message.reply(
+    `✅ **${name}** registered!\n` +
+    `🏅 Role: <@&${role.id}>\n` +
+    `💰 Starting points: **1000**`
+  );
+}
 
     if (action === "remove") {
       const name = army(args.join(" "));
