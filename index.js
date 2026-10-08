@@ -404,7 +404,7 @@ client.once("ready", async () => {
   );
 
   const statuses = [
-    "Club Penguin 24/7",
+    "https://discord.gg/DdUT2FDCQh",
     "Join Club Penguin 24/7!",
     `${SERVERS.length} CP 24/7 Servers`,
     INVITE
