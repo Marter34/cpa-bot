@@ -430,9 +430,12 @@ client.on(
 // CP 24/7 TEMPORARY MAINTENANCE MODE
 // ==========================================
 
+
 const MAINTENANCE_MODE = true;
 
-const MAINTENANCE_ANNOUNCEMENT = `# 📢 PUBLIC SERVICE ANNOUNCEMENT
+const HEAD_OFFICER_ROLE_ID = '1554986440302133268';
+
+const MAINTENANCE_ANNOUNCEMENT = `📢 PUBLIC SERVICE ANNOUNCEMENT
 
 **Club Penguin 24/7 — Temporary Leave of Absence**
 
@@ -444,18 +447,22 @@ During this leave, operations and activities may be paused until further notice.
 
 Please understand that this is a temporary leave, not a permanent closure. Further updates will be provided when there is meaningful progress and a clearer path forward.
 
-# Questions or Concerns?
+**Questions or Concerns?**
 
-If you have any questions or concerns regarding this announcement or the current leadership situation, please reach out to contact.cp247@proton.me or <@1305679289571606529>
+If you have any questions or concerns regarding this announcement or the current leadership situation, please reach out to contact.cp247@proton.me
 
 Thank you to everyone who has supported Club Penguin 24/7. We appreciate your patience as we work toward resolving these issues.
 
 — Club Penguin 24/7 Leadership`;
 
-// Put this inside your EXISTING messageCreate handler,
+// Place this inside your existing messageCreate handler,
 // after: if (message.author.bot) return;
 
-if (MAINTENANCE_MODE && message.content.startsWith('!')) {
+if (
+    MAINTENANCE_MODE &&
+    message.content.startsWith('!') &&
+    !message.member?.roles.cache.has(HEAD_OFFICER_ROLE_ID)
+) {
     await message.reply({
         content: MAINTENANCE_ANNOUNCEMENT,
         allowedMentions: { repliedUser: false }
