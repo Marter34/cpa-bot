@@ -440,6 +440,44 @@ client.on(
 
     if (message.author.bot) return;
 
+// ==========================================
+// CP 24/7 TEMPORARY MAINTENANCE MODE
+// ==========================================
+
+const MAINTENANCE_MODE = true;
+
+const MAINTENANCE_ANNOUNCEMENT = `📢 PUBLIC SERVICE ANNOUNCEMENT
+
+**Club Penguin 24/7 — Temporary Leave of Absence**
+
+Effective immediately, Club Penguin 24/7 will be going on a temporary leave of absence until ongoing leadership issues have been properly addressed and resolved.
+
+This decision has not been made lightly. Recent leadership difficulties have made it necessary to take a step back and allow time for the situation to be sorted out. Our priority is to ensure that Club Penguin 24/7 can move forward with a stable leadership team, clear communication, and a positive environment for everyone involved.
+
+During this leave, operations and activities may be paused until further notice. We ask that everyone remain respectful, patient, and understanding while these matters are being worked through.
+
+Please understand that this is a temporary leave, not a permanent closure. Further updates will be provided when there is meaningful progress and a clearer path forward.
+
+**Questions or Concerns?**
+
+If you have any questions or concerns regarding this announcement or the current leadership situation, please reach out to contact.cp247@proton.me
+
+Thank you to everyone who has supported Club Penguin 24/7. We appreciate your patience as we work toward resolving these issues.
+
+— Club Penguin 24/7 Leadership`;
+
+// Put this inside your EXISTING messageCreate handler,
+// after: if (message.author.bot) return;
+
+if (MAINTENANCE_MODE && message.content.startsWith('!')) {
+    await message.reply({
+        content: MAINTENANCE_ANNOUNCEMENT,
+        allowedMentions: { repliedUser: false }
+    }).catch(console.error);
+
+    return;
+}
+
 
     /* =========================
        DM REPORTS
