@@ -398,35 +398,21 @@ async function points(name, amount) {
    BOT READY
 ========================= */
 
-client.once("ready", async () => {
-  console.log(
-    `Logged in as ${client.user.tag}`
-  );
+client.once('ready', () => {
+    console.log(`Logged in as ${client.user.tag}`);
 
-  const statuses = [
-    "https://discord.gg/DdUT2FDCQh",
-    "Join Club Penguin 24/7!",
-    `${SERVERS.length} CP 24/7 Servers`,
-    INVITE
-  ];
+    // Club Penguin 24/7 shutdown status
+    client.user.setPresence({
+        activities: [
+            {
+                name: 'Club Penguin 24/7 is shut down',
+                type: 3
+            }
+        ],
+        status: 'dnd'
+    });
 
-  let i = 0;
-
-  client.user.setActivity(
-    statuses[0]
-  );
-
-  setInterval(() => {
-    client.user.setActivity(
-      statuses[i++ % statuses.length]
-    );
-  }, 30000);
-
-  console.log(
-    `📊 ${Object.keys(armies).filter(
-      x => x !== "_system"
-    ).length} armies loaded.`
-  );
+    console.log('Shutdown status activated.');
 });
 
 
