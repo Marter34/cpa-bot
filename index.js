@@ -446,7 +446,7 @@ client.on(
 
 const MAINTENANCE_MODE = true;
 
-const MAINTENANCE_ANNOUNCEMENT = `📢 PUBLIC SERVICE ANNOUNCEMENT
+const MAINTENANCE_ANNOUNCEMENT = `# 📢 PUBLIC SERVICE ANNOUNCEMENT
 
 **Club Penguin 24/7 — Temporary Leave of Absence**
 
@@ -458,9 +458,9 @@ During this leave, operations and activities may be paused until further notice.
 
 Please understand that this is a temporary leave, not a permanent closure. Further updates will be provided when there is meaningful progress and a clearer path forward.
 
-**Questions or Concerns?**
+# Questions or Concerns?
 
-If you have any questions or concerns regarding this announcement or the current leadership situation, please reach out to contact.cp247@proton.me
+If you have any questions or concerns regarding this announcement or the current leadership situation, please reach out to contact.cp247@proton.me or <@1305679289571606529>
 
 Thank you to everyone who has supported Club Penguin 24/7. We appreciate your patience as we work toward resolving these issues.
 
