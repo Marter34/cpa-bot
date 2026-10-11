@@ -1421,10 +1421,10 @@ if (command === "news") {
     publishedBy: message.author.tag
   };
 
+  
   const embed = new EmbedBuilder()
     .setColor("#3498DB")
-    .setTitle(newsPost.headline)
-    if (command === "news")
+    .setTitle(newsPost.headline);
   if (!message.member.roles.cache.has(EDITOR_IN_CHIEF_ROLE_ID)) {
     return message.reply("Only the Editor-in-Chief can publish news.");
   }
