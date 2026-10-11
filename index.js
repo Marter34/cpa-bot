@@ -1424,6 +1424,60 @@ if (command === "news") {
   const embed = new EmbedBuilder()
     .setColor("#3498DB")
     .setTitle(newsPost.headline)
+    .setDescriptionif (command === "news") {
+  if (!message.member.roles.cache.has(EDITOR_IN_CHIEF_ROLE_ID)) {
+    return message.reply("Only the Editor-in-Chief can publish news.");
+  }
+
+  const input = args.join(" ");
+  const parts = input.split("|").map(part => part.trim());
+
+  const headline = parts[0] || "";
+  const article = parts[1] || "";
+  const author = parts[2] || message.author.username;
+  const link = parts[3] || "";
+  const thumbnail = parts[4] || "";
+
+  if (!headline || !article) {
+    return message.reply(
+      "Usage: !news HEADLINE | ARTICLE | AUTHOR | LINK | THUMBNAIL_URL"
+    );
+  }
+
+  if (!newsCollection) {
+    return message.reply("The news database is not ready yet.");
+  }
+
+  const articleUrl = validWebUrl(link);
+  const thumbnailUrl = validWebUrl(thumbnail);
+
+  if (link && !articleUrl) {
+    return message.reply(
+      "The article link must be a valid HTTP or HTTPS URL."
+    );
+  }
+
+  if (thumbnail && !thumbnailUrl) {
+    return message.reply(
+      "The thumbnail must be a valid HTTP or HTTPS URL."
+    );
+  }
+
+  const publishedAt = new Date();
+
+  const newsPost = {
+    headline: headline.slice(0, 256),
+    article: article.slice(0, 10000),
+    author: author.slice(0, 256),
+    link: articleUrl || "",
+    thumbnail: thumbnailUrl || "",
+    publishedAt,
+    publishedBy: message.author.tag
+  };
+
+  const embed = new EmbedBuilder()
+    .setColor("#3498DB")
+    .setTitle(newsPost.headline)
     .setDescription(newsPost.article.slice(0, 4000))
     .setAuthor({ name: newsPost.author })
     .setFooter({ text: "Club Penguin 24/7 News" })
@@ -1433,10 +1487,8 @@ if (command === "news") {
   if (thumbnailUrl) embed.setThumbnail(thumbnailUrl);
 
   try {
-    // Save the article for the website.
     const result = await newsCollection.insertOne(newsPost);
 
-    // Publish the Discord announcement.
     try {
       await message.channel.send({ embeds: [embed] });
     } catch (publishError) {
@@ -1444,7 +1496,6 @@ if (command === "news") {
       throw publishError;
     }
 
-    // Log the published article.
     await log({
       content: `News published by ${message.author.tag}`,
       embeds: [embed]
@@ -1462,7 +1513,7 @@ if (command === "news") {
   }
 
   return;
-}
+    }
 
 
     // Section 8 will close the handler and start the bot.
