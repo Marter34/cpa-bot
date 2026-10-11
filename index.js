@@ -145,6 +145,7 @@ async function connectDatabase() {
     );
 
     stateCollection = database.collection("botState");
+    newsCollection = database.collection("news");
 
     console.log("Connected to MongoDB Atlas!");
 
