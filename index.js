@@ -302,13 +302,46 @@ app.get("/api/map", async (req, res) => {
    WEBSITE API: ARMIES
 ========================= */
 
-app.get("/api/armies", async (req, res) => {
+
+app.get("/api/news", async (req, res) => {
   try {
-    if (!stateCollection) {
+    if (!newsCollection) {
       return res.status(503).json({
-        error: "Database is still starting"
+        success: false,
+        error: "News database is still starting"
       });
     }
+
+    const posts = await newsCollection
+      .find({})
+      .sort({ publishedAt: -1 })
+      .limit(100)
+      .toArray();
+
+    const news = posts.map(post => ({
+      id: post._id.toString(),
+      headline: post.headline || "Untitled",
+      article: post.article || "",
+      author: post.author || "CP 24/7 News",
+      link: post.link || "",
+      thumbnail: post.thumbnail || "",
+      publishedAt: post.publishedAt || null
+    }));
+
+    return res.json({
+      success: true,
+      news
+    });
+  } catch (error) {
+    console.error("Website news API error:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load news"
+    });
+  }
+});
+
 
     const document = await stateCollection.findOne({
       _id: "armies"
