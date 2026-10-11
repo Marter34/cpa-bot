@@ -1487,7 +1487,7 @@ if (command === "news") {
   if (thumbnailUrl) embed.setThumbnail(thumbnailUrl);
 
   try {
-    const result = await newsCollection.insertOne(newsPost);
+const result = await newsCollection.insertOne(newsPost);
 
     try {
       await message.channel.send({ embeds: [embed] });
@@ -1513,7 +1513,7 @@ if (command === "news") {
   }
 
   return;
-    }
+  }
 
 
     // Section 8 will close the handler and start the bot.
