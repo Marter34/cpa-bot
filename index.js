@@ -299,10 +299,83 @@ app.get("/api/map", async (req, res) => {
 });
 
 /* =========================
-   WEBSITE API: ARMIES
+   WEBSITE API ROUTES
 ========================= */
 
+// LIVE WORLD MAP
+app.get("/api/map", async (req, res) => {
+  try {
+    if (!stateCollection) {
+      return res.status(503).json({
+        success: false,
+        error: "Database is still starting"
+      });
+    }
 
+    const document = await stateCollection.findOne({ _id: "map" });
+    const currentMap = document?.data || map;
+
+    const servers = SERVERS.map(name => ({
+      name,
+      owner: currentMap[name] || "Freeland"
+    }));
+
+    return res.json({
+      success: true,
+      servers,
+      updatedAt: document?.updatedAt || null
+    });
+  } catch (error) {
+    console.error("Website map API error:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load the world map"
+    });
+  }
+});
+
+// REGISTERED ARMIES AND POINTS
+app.get("/api/armies", async (req, res) => {
+  try {
+    if (!stateCollection) {
+      return res.status(503).json({
+        success: false,
+        error: "Database is still starting"
+      });
+    }
+
+    const document = await stateCollection.findOne({ _id: "armies" });
+    const currentArmies = document?.data || armies;
+
+    const list = Object.entries(currentArmies)
+      .filter(([name]) => name !== "_system")
+      .map(([name, data]) => ({
+        name,
+        points: Number(data.points) || 0,
+        hex: data.hex || "#000000",
+        link: data.link || "",
+        leaders: data.leaders || "",
+        land: Array.isArray(data.land) ? data.land : []
+      }))
+      .sort((a, b) => b.points - a.points);
+
+    return res.json({
+      success: true,
+      armies: list,
+      updatedAt: document?.updatedAt || null
+    });
+  } catch (error) {
+    console.error("Website armies API error:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load army rankings"
+    });
+  }
+});
+
+// PUBLISHED NEWS FOR THE WEBSITE
 app.get("/api/news", async (req, res) => {
   try {
     if (!newsCollection) {
@@ -342,38 +415,6 @@ app.get("/api/news", async (req, res) => {
   }
 });
 
-
-    const document = await stateCollection.findOne({
-      _id: "armies"
-    });
-
-    const currentArmies = document?.data || armies;
-
-    const list = Object.entries(currentArmies)
-      .filter(([name]) => name !== "_system")
-      .map(([name, data]) => ({
-        name,
-        points: Number(data.points) || 0,
-        hex: data.hex || "#000000",
-        link: data.link || "",
-        leaders: data.leaders || "",
-        land: Array.isArray(data.land) ? data.land : []
-      }))
-      .sort((a, b) => b.points - a.points);
-
-    return res.json({
-      success: true,
-      armies: list,
-      updatedAt: document?.updatedAt || null
-    });
-  } catch (error) {
-    console.error("Website armies API error:", error);
-
-    return res.status(500).json({
-      error: "Unable to load army rankings"
-    });
-  }
-});
 
 /* =========================
    FIND ARMY
