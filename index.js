@@ -1213,40 +1213,93 @@ client.on("messageCreate", async message => {
        NEWS PUBLISHING
     ========================= */
 
-    if (command === "news") {
-      if (!message.member.roles.cache.has(EDITOR_ROLE_ID)) {
-        return message.reply("Only the Editor-in-Chief can publish news.");
+if (command === "news") {
+  if (!message.member?.roles.cache.has(EDITOR_ROLE_ID)) {
+    return message.reply(
+      "Only the Editor-in-Chief can publish news."
+    );
+  }
+
+  const input = message.content.slice(PREFIX.length).trim();
+  const fields = input.slice("news".length).trim()
+    .split("|")
+    .map(field => field.trim());
+
+  const [headline, article, author, link = "", thumbnail = ""] = fields;
+
+  if (!headline || !article || !author) {
+    return message.reply(
+      "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK | THUMBNAIL_URL`\n" +
+      "The link and thumbnail are optional."
+    );
+  }
+
+  function validWebUrl(value) {
+    if (!value) return null;
+
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:") {
+        return url.href;
       }
+    } catch (_) {}
 
-      const parts = args.join(" ").split("|").map(x => x.trim());
+    return null;
+  }
 
-      if (parts.length < 3 || !parts[0] || !parts[1] || !parts[2]) {
-        return message.reply(
-          "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
-        );
-      }
+  const articleUrl = validWebUrl(link);
+  const thumbnailUrl = validWebUrl(thumbnail);
 
-      const [headline, article, author, link = ""] = parts;
+  if (link && !articleUrl) {
+    return message.reply(
+      "The article link must be a valid HTTP or HTTPS URL."
+    );
+  }
 
-      const embed = new EmbedBuilder()
-        .setTitle(headline.slice(0, 256))
-        .setDescription(article.slice(0, 4000))
-        .setAuthor({ name: author.slice(0, 256) })
-        .setTimestamp();
+  if (thumbnail && !thumbnailUrl) {
+    return message.reply(
+      "The thumbnail must be a valid HTTP or HTTPS image URL."
+    );
+  }
 
-      if (/^https?:\/\/\S+$/i.test(link)) {
-        embed.setURL(link);
-      }
+  const embed = new EmbedBuilder()
+    .setColor("#3498DB")
+    .setTitle(headline.slice(0, 256))
+    .setDescription(article.slice(0, 4000))
+    .setAuthor({ name: author.slice(0, 256) })
+    .setFooter({ text: "Club Penguin 24/7 News" })
+    .setTimestamp();
 
-      await log({
-        embeds: [embed]
-      });
+  if (articleUrl) {
+    embed.setURL(articleUrl);
+  }
 
-      return message.reply({
-        content: "News submitted.",
-        embeds: [embed]
-      });
-    }
+  if (thumbnailUrl) {
+    embed.setThumbnail(thumbnailUrl);
+  }
+
+  try {
+    // Publish the news post in the channel where the command was run.
+    await message.channel.send({ embeds: [embed] });
+
+    // Also record the published news post in the configured log channel.
+    await log({
+      content: `News published by ${message.author.tag}`,
+      embeds: [embed]
+    });
+
+    await message.reply("Your news post has been published!");
+  } catch (error) {
+    console.error("News publishing error:", error);
+
+    await message.reply(
+      "I couldn't publish the news. Check that I have permission to send embeds in this channel."
+    ).catch(() => {});
+  }
+
+  return;
+}
+}
 
     // Section 8 will close the handler and start the bot.
   } catch (error) {
