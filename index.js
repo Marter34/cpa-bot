@@ -1424,7 +1424,7 @@ if (command === "news") {
   const embed = new EmbedBuilder()
     .setColor("#3498DB")
     .setTitle(newsPost.headline)
-    .setDescriptionif (command === "news") {
+    if (command === "news")
   if (!message.member.roles.cache.has(EDITOR_IN_CHIEF_ROLE_ID)) {
     return message.reply("Only the Editor-in-Chief can publish news.");
   }
