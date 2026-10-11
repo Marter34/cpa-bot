@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const {
@@ -11,17 +12,26 @@ const express = require("express");
 const { MongoClient } = require("mongodb");
 
 /* =========================
-   WEB SERVER
+   WEB SERVER AND WEBSITE API
 ========================= */
 
 const app = express();
 
-app.get("/", (_, res) => {
-  res.send("CP 24/7 Bot Online!");
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+
+  next();
 });
 
-app.listen(process.env.PORT || 3000);
-
+app.get("/", (req, res) => {
+  res.send("CP 24/7 Bot Online!");
+});
 
 /* =========================
    DISCORD CLIENT
@@ -36,10 +46,8 @@ const client = new Client({
     GatewayIntentBits.GuildMessageReactions,
     GatewayIntentBits.DirectMessages
   ],
-
   partials: [Partials.Channel]
 });
-
 
 /* =========================
    SETTINGS
@@ -62,6 +70,7 @@ const LOG_CHANNEL_ID =
 const INVITE =
   "https://discord.gg/dy26j5aqvA";
 
+const MAINTENANCE_MODE = true;
 
 /* =========================
    CP 24/7 SERVERS
@@ -95,16 +104,12 @@ const SERVERS = [
   "Polar Point"
 ];
 
-
 /* =========================
    MONGODB
 ========================= */
 
 if (!process.env.MONGODB_URI) {
-  console.error(
-    "❌ MONGODB_URI is missing!"
-  );
-
+  console.error("MONGODB_URI is missing!");
   process.exit(1);
 }
 
@@ -117,19 +122,14 @@ let stateCollection;
 let map = {};
 let armies = {};
 
-const defaultMap =
-  Object.fromEntries(
-    SERVERS.map(server => [
-      server,
-      "Freeland"
-    ])
-  );
+const defaultMap = Object.fromEntries(
+  SERVERS.map(server => [server, "Freeland"])
+);
 
 const defaultSystem = {
   month: new Date().getMonth(),
   history: {}
 };
-
 
 /* =========================
    DATABASE STARTUP
@@ -139,116 +139,76 @@ async function connectDatabase() {
   try {
     await mongoClient.connect();
 
-    database =
-      mongoClient.db(
-        process.env.MONGODB_DB ||
-        "cp247"
-      );
-
-    stateCollection =
-      database.collection("botState");
-
-    console.log(
-      "✅ Connected to MongoDB Atlas!"
+    database = mongoClient.db(
+      process.env.MONGODB_DB || "cp247"
     );
+
+    stateCollection = database.collection("botState");
+
+    console.log("Connected to MongoDB Atlas!");
 
     await loadData();
 
-    console.log(
-      "✅ CP 24/7 data loaded from MongoDB!"
-    );
-
+    console.log("CP 24/7 data loaded successfully!");
   } catch (error) {
-    console.error(
-      "❌ MongoDB connection failed:"
-    );
-
-    console.error(error);
-
+    console.error("MongoDB connection failed:", error);
     process.exit(1);
   }
 }
-
 
 /* =========================
    LOAD DATA
 ========================= */
 
 async function loadData() {
-  const mapDocument =
-    await stateCollection.findOne({
-      _id: "map"
-    });
+  const mapDocument = await stateCollection.findOne({
+    _id: "map"
+  });
 
-  const armyDocument =
-    await stateCollection.findOne({
-      _id: "armies"
-    });
-
-
-  /* MAP */
+  const armyDocument = await stateCollection.findOne({
+    _id: "armies"
+  });
 
   if (mapDocument?.data) {
-    map = mapDocument.data;
+    map = { ...mapDocument.data };
 
-    for (const server of SERVERS) {
-      if (!map[server]) {
-        map[server] = "Freeland";
+    for (const serverName of SERVERS) {
+      if (!map[serverName]) {
+        map[serverName] = "Freeland";
       }
     }
-
   } else {
-    map = {
-      ...defaultMap
-    };
+    map = { ...defaultMap };
 
     await stateCollection.updateOne(
       { _id: "map" },
-      {
-        $set: {
-          data: map
-        }
-      },
+      { $set: { data: map } },
       { upsert: true }
     );
   }
 
-
-  /* ARMIES */
-
   if (armyDocument?.data) {
-    armies = armyDocument.data;
-
+    armies = { ...armyDocument.data };
   } else {
     armies = {
-      _system: {
-        ...defaultSystem
-      }
+      _system: { ...defaultSystem }
     };
 
     await stateCollection.updateOne(
       { _id: "armies" },
-      {
-        $set: {
-          data: armies
-        }
-      },
+      { $set: { data: armies } },
       { upsert: true }
     );
   }
 
-
   if (!armies._system) {
-    armies._system = {
-      ...defaultSystem
-    };
+    armies._system = { ...defaultSystem };
   }
 
   if (!armies._system.history) {
     armies._system.history = {};
   }
 }
-
 
 /* =========================
    SAVE MAP
@@ -265,12 +225,9 @@ async function saveMap() {
         updatedAt: new Date()
       }
     },
-    {
-      upsert: true
-    }
+    { upsert: true }
   );
 }
-
 
 /* =========================
    SAVE ARMIES
@@ -287,12 +244,9 @@ async function saveArmies() {
         updatedAt: new Date()
       }
     },
-    {
-      upsert: true
-    }
+    { upsert: true }
   );
 }
-
 
 /* =========================
    SAVE EVERYTHING
@@ -305,6 +259,86 @@ async function save() {
   ]);
 }
 
+/* =========================
+   WEBSITE API: WORLD MAP
+========================= */
+
+app.get("/api/map", async (req, res) => {
+  try {
+    if (!stateCollection) {
+      return res.status(503).json({
+        error: "Database is still starting"
+      });
+    }
+
+    const document = await stateCollection.findOne({
+      _id: "map"
+    });
+
+    const currentMap = document?.data || map;
+
+    const servers = SERVERS.map(name => ({
+      name,
+      owner: currentMap[name] || "Freeland"
+    }));
+
+    return res.json({
+      success: true,
+      servers,
+      updatedAt: document?.updatedAt || null
+    });
+  } catch (error) {
+    console.error("Website map API error:", error);
+
+    return res.status(500).json({
+      error: "Unable to load the world map"
+    });
+  }
+});
+
+/* =========================
+   WEBSITE API: ARMIES
+========================= */
+
+app.get("/api/armies", async (req, res) => {
+  try {
+    if (!stateCollection) {
+      return res.status(503).json({
+        error: "Database is still starting"
+      });
+    }
+
+    const document = await stateCollection.findOne({
+      _id: "armies"
+    });
+
+    const currentArmies = document?.data || armies;
+
+    const list = Object.entries(currentArmies)
+      .filter(([name]) => name !== "_system")
+      .map(([name, data]) => ({
+        name,
+        points: Number(data.points) || 0,
+        hex: data.hex || "#000000",
+        link: data.link || "",
+        leaders: data.leaders || "",
+        land: Array.isArray(data.land) ? data.land : []
+      }))
+      .sort((a, b) => b.points - a.points);
+
+    return res.json({
+      success: true,
+      armies: list,
+      updatedAt: document?.updatedAt || null
+    });
+  } catch (error) {
+    console.error("Website armies API error:", error);
+
+    return res.status(500).json({
+      error: "Unable to load army rankings"
+    });
+  }
+});
 
 /* =========================
    FIND ARMY
@@ -316,11 +350,9 @@ function army(name) {
   return Object.keys(armies).find(
     nameInList =>
       nameInList !== "_system" &&
-      nameInList.toLowerCase() ===
-        name.toLowerCase()
+      nameInList.toLowerCase() === name.toLowerCase()
   );
 }
-
 
 /* =========================
    FIND SERVER
@@ -331,33 +363,21 @@ function server(name) {
 
   return SERVERS.find(
     serverName =>
-      serverName.toLowerCase() ===
-      name.toLowerCase()
+      serverName.toLowerCase() === name.toLowerCase()
   );
 }
 
-
 /* =========================
-   STAFF CHECK
+   STAFF PERMISSIONS
 ========================= */
 
 function staff(message) {
-  return message.member?.roles.cache.has(
-    STAFF_ROLE_ID
-  );
+  return message.member?.roles.cache.has(STAFF_ROLE_ID);
 }
-
-
-/* =========================
-   HEAD OFFICER CHECK
-========================= */
 
 function officer(message) {
-  return message.member?.roles.cache.has(
-    HEAD_OFFICER_ROLE_ID
-  );
+  return message.member?.roles.cache.has(HEAD_OFFICER_ROLE_ID);
 }
-
 
 /* =========================
    LOGGING
@@ -366,18 +386,12 @@ function officer(message) {
 async function log(text) {
   if (!LOG_CHANNEL_ID) return;
 
-  const channel =
-    client.channels.cache.get(
-      LOG_CHANNEL_ID
-    );
+  const channel = client.channels.cache.get(LOG_CHANNEL_ID);
 
   if (!channel) return;
 
-  await channel
-    .send(text)
-    .catch(() => {});
+  await channel.send(text).catch(() => {});
 }
-
 
 /* =========================
    ADD / REMOVE POINTS
@@ -387,53 +401,34 @@ async function points(name, amount) {
   if (!armies[name]) return;
 
   armies[name].points =
-    (armies[name].points || 0) +
-    amount;
+    (Number(armies[name].points) || 0) + amount;
 
   await saveArmies();
-}
-
+        }
 
 /* =========================
-   BOT READY
+   DISCORD BOT STARTUP
 ========================= */
 
-client.once('ready', () => {
-    console.log(`Logged in as ${client.user.tag}`);
+client.once("ready", () => {
+  console.log(`Logged in as ${client.user.tag}`);
 
-    // Club Penguin 24/7 shutdown status
-    client.user.setPresence({
-        activities: [
-            {
-                name: 'Club Penguin 24/7 is shut down',
-                type: 3
-            }
-        ],
-        status: 'dnd'
-    });
+  client.user.setPresence({
+    activities: [
+      {
+        name: "Club Penguin 24/7 is shut down",
+        type: 3
+      }
+    ],
+    status: "dnd"
+  });
 
-    console.log('Shutdown status activated.');
+  console.log("Shutdown status activated.");
 });
 
-
 /* =========================
-   MESSAGES
+   MAINTENANCE ANNOUNCEMENT
 ========================= */
-
-client.on(
-  "messageCreate",
-  async message => {
-
-    if (message.author.bot) return;
-
-// ==========================================
-// CP 24/7 TEMPORARY MAINTENANCE MODE
-// ==========================================
-
-
-const MAINTENANCE_MODE = true;
-
-const HEAD_OFFICER_ROLE_ID = '1554986440302133268';
 
 const MAINTENANCE_ANNOUNCEMENT = `📢 PUBLIC SERVICE ANNOUNCEMENT
 
@@ -455,29 +450,41 @@ Thank you to everyone who has supported Club Penguin 24/7. We appreciate your pa
 
 — Club Penguin 24/7 Leadership`;
 
-// Place this inside your existing messageCreate handler,
-// after: if (message.author.bot) return;
+/* =========================
+   MESSAGE HANDLER
+========================= */
 
-if (
-    MAINTENANCE_MODE &&
-    message.content.startsWith('!') &&
-    !message.member?.roles.cache.has(HEAD_OFFICER_ROLE_ID)
-) {
-    await message.reply({
-        content: MAINTENANCE_ANNOUNCEMENT,
-        allowedMentions: { repliedUser: false }
-    }).catch(console.error);
-
-    return;
-}
-
+client.on("messageCreate", async message => {
+  try {
+    if (message.author.bot) return;
 
     /* =========================
-       DM REPORTS
+       TEMPORARY MAINTENANCE MODE
+    ========================= */
+
+    if (
+      MAINTENANCE_MODE &&
+      message.guild &&
+      message.content.startsWith(PREFIX) &&
+      !message.member?.roles.cache.has(
+        HEAD_OFFICER_ROLE_ID
+      )
+    ) {
+      await message.reply({
+        content: MAINTENANCE_ANNOUNCEMENT,
+        allowedMentions: {
+          repliedUser: false
+        }
+      }).catch(console.error);
+
+      return;
+    }
+
+    /* =========================
+       PRIVATE REPORTS
     ========================= */
 
     if (!message.guild) {
-
       if (
         !message.content
           .toLowerCase()
@@ -486,10 +493,9 @@ if (
         return;
       }
 
-      const report =
-        message.content
-          .slice(7)
-          .trim();
+      const report = message.content
+        .slice(7)
+        .trim();
 
       if (!report) {
         return message.reply(
@@ -499,19 +505,13 @@ if (
 
       let found = null;
 
-      for (
-        const name of Object.keys(armies)
-      ) {
-
-        if (name === "_system")
-          continue;
+      for (const name of Object.keys(armies)) {
+        if (name === "_system") continue;
 
         if (
-          report
-            .toLowerCase()
-            .includes(
-              name.toLowerCase()
-            )
+          report.toLowerCase().includes(
+            name.toLowerCase()
+          )
         ) {
           found = name;
           break;
@@ -537,1282 +537,758 @@ if (
       return;
     }
 
-
     /* =========================
-       PREFIX
+       COMMAND PARSING
     ========================= */
 
-    if (
-      !message.content.startsWith(
-        PREFIX
-      )
-    ) {
+    if (!message.content.startsWith(PREFIX)) {
       return;
     }
 
+    const args = message.content
+      .slice(PREFIX.length)
+      .trim()
+      .split(/\s+/);
 
-    const args =
-      message.content
-        .slice(PREFIX.length)
-        .trim()
-        .split(/\s+/);
+    const command = args.shift()?.toLowerCase();
 
-    const command =
-      args.shift()?.toLowerCase();
-
-
+    // More commands will be added in Section 4.
+  
     /* =========================
        TEST
     ========================= */
 
     if (command === "test") {
-
       const commands = [
-        "help",
-        "rules",
-        "map",
-        "armies",
-        "top10",
-        "lastmonth",
-        "test",
-        "army",
-        "land",
-        "battle",
-        "invasion",
-        "promote",
-        "demote",
-        "news",
-        "report",
-        "invite"
+        "help", "rules", "map", "armies",
+        "top10", "lastmonth", "test", "army",
+        "land", "battle", "invasion",
+        "promote", "demote", "news",
+        "report", "invite"
       ];
 
       return message.reply(
-        `🧪 **Bot Test**\n\n` +
-
-        `Discord: ${
-          client.readyAt
-            ? "✅"
-            : "❌"
-        }\n` +
-
-        `MongoDB: ${
-          database
-            ? "✅ Connected"
-            : "❌"
-        }\n` +
-
-        `Map: ${
-          map
-            ? "✅ Loaded"
-            : "❌"
-        }\n` +
-
-        `Armies: ${
-          armies
-            ? "✅ Loaded"
-            : "❌"
-        }\n` +
-
-        `Commands: ${
-          commands.length
-        } loaded\n` +
-
-        `Logging: ${
-          LOG_CHANNEL_ID
-            ? "✅"
-            : "⚠️ Not configured"
-        }`
+        `🧪 **CP 24/7 Bot Test**\n\n` +
+        `Discord: ${client.readyAt ? "✅ Online" : "❌ Offline"}\n` +
+        `MongoDB: ${database ? "✅ Connected" : "❌ Disconnected"}\n` +
+        `Map: ${Object.keys(map).length ? "✅ Loaded" : "❌ Empty"}\n` +
+        `Armies: ${Object.keys(armies).filter(n => n !== "_system").length} registered\n` +
+        `Commands: ${commands.length} listed\n` +
+        `Logging: ${LOG_CHANNEL_ID ? "Configured" : "Not configured"}`
       );
     }
-
 
     /* =========================
        HELP
     ========================= */
 
     if (command === "help") {
-
       return message.reply({
         embeds: [
           new EmbedBuilder()
-            .setTitle(
-              "🐧 CP 24/7 Commands"
-            )
-
+            .setTitle("CP 24/7 Commands")
             .setDescription(
-
-              "`!help`\n" +
-              "`!rules`\n" +
-              "`!map`\n" +
-              "`!armies`\n" +
-              "`!top10`\n" +
-              "`!lastmonth`\n" +
-              "`!test`\n" +
-              "`!invite`\n\n" +
-
-              "**Army**\n" +
+              "**General**\n" +
+              "`!help` — Show commands\n" +
+              "`!rules` — View rules\n" +
+              "`!map` — View server ownership\n" +
+              "`!armies` — List registered armies\n" +
+              "`!top10` — View top 10 armies\n" +
+              "`!lastmonth` — Previous monthly results\n" +
+              "`!test` — Check bot status\n" +
+              "`!invite` — Get the server invite\n\n" +
+              "**Staff Commands**\n" +
               "`!army register NAME | HEX | LINK | LEADERS`\n" +
-              "`!army remove NAME`\n\n" +
-
-              "**Map**\n" +
+              "`!army remove NAME`\n" +
               "`!land add SERVER | ARMY`\n" +
-              "`!land remove SERVER`\n\n" +
-
-              "**Events**\n" +
+              "`!land remove SERVER`\n" +
               "`!battle ARMY TIME OPPONENT`\n" +
-              "`!invasion ARMY TIME SERVER`\n\n" +
-
-              "**Staff**\n" +
+              "`!invasion ARMY TIME SERVER`\n" +
               "`!promote @USER NEW | OLD`\n" +
               "`!demote @USER NEW | OLD`\n" +
               "`!news HEADLINE | ARTICLE | AUTHOR | LINK`\n\n" +
-
               "**Reports**\n" +
-              "`!report REPORT`"
+              "DM the bot using `!report YOUR REPORT`."
             )
         ]
       });
     }
-
 
     /* =========================
        RULES
     ========================= */
 
     if (command === "rules") {
-
       return message.reply(
-        "**CP 24/7 Rules**\n" +
-
-        "1. Respect everyone.\n" +
-        "2. No spam.\n" +
-        "3. No cheating.\n" +
-        "4. Follow staff instructions.\n" +
-        "5. Keep events organized.\n" +
-        "6. No fake reports."
+        "**Club Penguin 24/7 Rules**\n\n" +
+        "1. Respect all members and staff.\n" +
+        "2. No spam or fake announcements.\n" +
+        "3. No cheating or exploiting battle mechanics.\n" +
+        "4. Battles must be scheduled and announced properly.\n" +
+        "5. State the exact server and room for battles.\n" +
+        "6. Respect map ownership and staff decisions.\n" +
+        "7. No instant takeovers or unfair ownership changes.\n" +
+        "8. Give everyone a fair opportunity to participate.\n" +
+        "9. Do not submit false attendance or event reports.\n" +
+        "10. Staff decisions must be handled respectfully."
       );
     }
 
-
     /* =========================
-       MAP
+       WORLD MAP
     ========================= */
 
     if (command === "map") {
-
-      const text =
-        SERVERS
-          .map(
-            serverName =>
-              `**${serverName}:** ${
-                map[serverName] ||
-                "Freeland"
-              }`
-          )
-          .join("\n");
+      const description = SERVERS
+        .map(name => {
+          const owner = map[name] || "Freeland";
+          return `**${name}:** ${owner}`;
+        })
+        .join("\n");
 
       return message.reply({
         embeds: [
           new EmbedBuilder()
-            .setTitle(
-              "🗺️ CP 24/7 World Map"
-            )
-            .setDescription(text)
+            .setTitle("CP 24/7 World Map")
+            .setDescription(description)
+            .setFooter({
+              text: "Ownership is managed by Head Officers."
+            })
         ]
       });
     }
 
-
     /* =========================
-       ARMIES
+       ARMY LIST
     ========================= */
 
     if (command === "armies") {
-
-      const list =
-        Object.keys(armies)
-
-          .filter(
-            name =>
-              name !== "_system"
-          )
-
-          .map(
-            name =>
-              `**${name}** — ${
-                armies[name].points ||
-                0
-              } pts`
-          )
-
-          .join("\n");
+      const list = Object.keys(armies)
+        .filter(name => name !== "_system")
+        .sort(
+          (a, b) =>
+            (Number(armies[b].points) || 0) -
+            (Number(armies[a].points) || 0)
+        )
+        .map(
+          name =>
+            `**${name}** — ${Number(armies[name].points) || 0} points`
+        )
+        .join("\n");
 
       return message.reply(
-        list ||
-        "No armies are registered."
+        list || "No armies are currently registered."
       );
     }
 
-
     /* =========================
-       TOP 10
+       TOP 10 RANKINGS
     ========================= */
 
     if (command === "top10") {
-
-      const list =
-        Object.keys(armies)
-
-          .filter(
-            name =>
-              name !== "_system"
-          )
-
-          .sort(
-            (a, b) =>
-              (armies[b].points || 0) -
-              (armies[a].points || 0)
-          )
-
-          .slice(0, 10)
-
-          .map(
-            (name, index) =>
-              `**${index + 1}. ${name}** — ${
-                armies[name].points ||
-                0
-              }`
-          )
-
-          .join("\n");
+      const list = Object.keys(armies)
+        .filter(name => name !== "_system")
+        .sort(
+          (a, b) =>
+            (Number(armies[b].points) || 0) -
+            (Number(armies[a].points) || 0)
+        )
+        .slice(0, 10)
+        .map(
+          (name, index) =>
+            `**${index + 1}. ${name}** — ${Number(armies[name].points) || 0} points`
+        )
+        .join("\n");
 
       return message.reply(
-        list ||
-        "No armies registered."
+        list || "No armies are registered yet."
       );
     }
 
-
     /* =========================
-       LAST MONTH
+       LAST MONTH'S RESULTS
     ========================= */
 
     if (command === "lastmonth") {
-
-      const history =
-        armies._system
-          ?.history || {};
-
-      const months =
-        Object.keys(history);
+      const history = armies._system?.history || {};
+      const months = Object.keys(history).sort();
 
       if (!months.length) {
-
         return message.reply(
-          "No previous month data."
+          "No previous monthly results are available."
         );
       }
 
-      const last =
-        history[
-          months[
-            months.length - 1
-          ]
-        ];
+      const latestMonth = months[months.length - 1];
+      const results = history[latestMonth];
+
+      const description = Object.entries(results || {})
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .map(
+          ([name, score]) => `**${name}** — ${score} points`
+        )
+        .join("\n");
 
       return message.reply(
-
-        Object.entries(last)
-
-          .map(
-            ([name, points]) =>
-              `**${name}** — ${points} pts`
-          )
-
-          .join("\n") ||
-
-          "No data."
+        `**Previous Results (${latestMonth})**\n\n` +
+        (description || "No results recorded.")
       );
     }
-
-
-    /* =========================
-       ARMY
-    ========================= */
-
-    if (command === "army") {
-
-      if (!staff(message)) {
-
-        return message.reply(
-          "❌ Staff only."
-        );
-      }
-
-      const action =
-        args.shift()?.toLowerCase();
-
-
-      /* =========================
-         REGISTER
-      ========================= */
-
-      if (action === "register") {
-
-        const parts =
-          args
-            .join(" ")
-            .split("|")
-            .map(
-              x => x.trim()
-            );
-
-        if (!parts[0]) {
-
-          return message.reply(
-            "Usage: `!army register NAME | HEX | LINK | LEADERS`"
-          );
-        }
-
-        const name =
-          parts[0];
-
-
-        if (army(name)) {
-
-          return message.reply(
-            "❌ That army already exists."
-          );
-        }
-
-
-        /* =========================
-           CREATE DISCORD ROLE
-        ========================= */
-
-        let role =
-          message.guild.roles.cache.find(
-            r =>
-              r.name.toLowerCase() ===
-              name.toLowerCase()
-          );
-
-
-        if (!role) {
-
-          role =
-            await message.guild.roles.create({
-
-              name,
-
-              color:
-                parts[1] ||
-                "#000000",
-
-              reason:
-                `CP 24/7 Army: ${name}`
-            });
-        }
-
-
-        /* =========================
-           SAVE ARMY
-        ========================= */
-
-        armies[name] = {
-
-          points: 1000,
-
-          hex:
-            parts[1] ||
-            "#000000",
-
-          link:
-            parts[2] ||
-            "",
-
-          leaders:
-            parts[3] ||
-            "",
-
-          land: [],
-
-          roleId:
-            role.id
-        };
-
-
-        await saveArmies();
-
-
-        await log(
-          `🪖 Army registered: ${name} | Role: ${role.id}`
-        );
-
-
-        return message.reply(
-
-          `✅ **${name}** registered!\n` +
-
-          `🏅 Role: <@&${role.id}>\n` +
-
-          `💰 Starting points: **1000**`
-        );
-      }
-
-
-      /* =========================
-         REMOVE ARMY
-      ========================= */
-
-      if (action === "remove") {
-
-        const name =
-          army(
-            args.join(" ")
-          );
-
-
-        if (!name) {
-
-          return message.reply(
-            "❌ Army not found."
-          );
-        }
-
-
-        const roleId =
-          armies[name].roleId;
-
-
-        const role =
-          roleId
-
-            ? message.guild.roles.cache.get(
-                roleId
-              )
-
-            : message.guild.roles.cache.find(
-                r =>
-                  r.name.toLowerCase() ===
-                  name.toLowerCase()
-              );
-
-
-        if (role) {
-
-          await role
-            .delete(
-              `CP 24/7 Army removed: ${name}`
-            )
-            .catch(
-              () => {}
-            );
-        }
-
-
-        delete armies[name];
-
-
-        /* RETURN LAND TO FREELAND */
-
-        for (
-          const serverName of SERVERS
-        ) {
-
-          if (
-            map[serverName] ===
-            name
-          ) {
-
-            map[serverName] =
-              "Freeland";
-          }
-        }
-
-
-        await save();
-
-
-        await log(
-          `🗑️ Army removed: ${name}`
-        );
-
-
-        return message.reply(
-          `✅ Removed **${name}** and its role.`
-        );
-      }
-
-
-      return message.reply(
-        "Use `!army register` or `!army remove`."
-      );
-    }
-
-
-    /* =========================
-       LAND
-    ========================= */
-
-    if (command === "land") {
-
-      if (!officer(message)) {
-
-        return message.reply(
-          "❌ Head Officers only."
-        );
-      }
-
-
-      const action =
-        args.shift()?.toLowerCase();
-
-
-      const parts =
-        args
-          .join(" ")
-          .split("|")
-          .map(
-            x => x.trim()
-          );
-
-
-      /* =========================
-         ADD LAND
-      ========================= */
-
-      if (action === "add") {
-
-        const serverName =
-          server(parts[0]);
-
-
-        const armyName =
-          army(
-            parts
-              .slice(1)
-              .join(" | ")
-          );
-
-
-        if (!serverName) {
-
-          return message.reply(
-            "❌ Invalid server."
-          );
-        }
-
-
-        if (!armyName) {
-
-          return message.reply(
-            "❌ Invalid army."
-          );
-        }
-
-
-        /* REMOVE SERVER FROM OLD ARMY */
-
-        const oldArmy =
-          map[serverName];
-
-
-        if (
-          oldArmy &&
-          oldArmy !== "Freeland" &&
-          armies[oldArmy]
-        ) {
-
-          armies[oldArmy].land =
-            (
-              armies[oldArmy].land ||
-              []
-            ).filter(
-              x =>
-                x !==
-                serverName
-            );
-        }
-
-
-        /* SET NEW OWNER */
-
-        map[serverName] =
-          armyName;
-
-
-        armies[armyName].land ||=
-          [];
-
-
-        if (
-          !armies[armyName].land.includes(
-            serverName
-          )
-        ) {
-
-          armies[armyName].land.push(
-            serverName
-          );
-        }
-
-
-        await save();
-
-
-        await log(
-          `🗺️ ${armyName} captured ${serverName}`
-        );
-
-
-        return message.reply(
-          `✅ **${serverName}** is now controlled by **${armyName}**.`
-        );
-      }
-
-
-      /* =========================
-         REMOVE LAND
-      ========================= */
-
-      if (action === "remove") {
-
-        const serverName =
-          server(
-            parts.join(" ")
-          );
-
-
-        if (!serverName) {
-
-          return message.reply(
-            "❌ Invalid server."
-          );
-        }
-
-
-        const oldArmy =
-          map[serverName];
-
-
-        if (
-          oldArmy !== "Freeland" &&
-          armies[oldArmy]?.land
-        ) {
-
-          armies[oldArmy].land =
-            armies[oldArmy].land.filter(
-              x =>
-                x !==
-                serverName
-            );
-        }
-
-
-        map[serverName] =
-          "Freeland";
-
-
-        await save();
-
-
-        await log(
-          `🗺️ ${serverName} returned to Freeland`
-        );
-
-
-        return message.reply(
-          `✅ **${serverName}** returned to Freeland.`
-        );
-      }
-
-
-      return message.reply(
-        "`!land add SERVER | ARMY`\n" +
-        "`!land remove SERVER`"
-      );
-    }
-
-
-    /* =========================
-       BATTLE
-    ========================= */
-
-    if (command === "battle") {
-
-      if (!staff(message)) {
-
-        return message.reply(
-          "❌ Staff only."
-        );
-      }
-
-
-      const armyName =
-        army(
-          args.shift()
-        );
-
-
-      const time =
-        args.shift();
-
-
-      const opponent =
-        args.join(" ");
-
-
-      if (
-        !armyName ||
-        !time ||
-        !opponent
-      ) {
-
-        return message.reply(
-          "`!battle ARMY TIME OPPONENT`"
-        );
-      }
-
-
-      const embed =
-        new EmbedBuilder()
-
-          .setTitle(
-            "⚔️ Battle Announcement"
-          )
-
-          .setDescription(
-
-            `**Army:** ${armyName}\n` +
-
-            `**Time:** ${time}\n` +
-
-            `**Opponent:** ${opponent}`
-          );
-
-
-      await message.channel.send({
-        embeds: [embed]
-      });
-
-
-      await log(
-        `⚔️ Battle: ${armyName} vs ${opponent}`
-      );
-
-
-      return;
-    }
-
-
-    /* =========================
-       INVASION
-    ========================= */
-
-    if (command === "invasion") {
-
-      if (!staff(message)) {
-
-        return message.reply(
-          "❌ Staff only."
-        );
-      }
-
-
-      const armyName =
-        army(
-          args.shift()
-        );
-
-
-      const time =
-        args.shift();
-
-
-      const serverName =
-        server(
-          args.join(" ")
-        );
-
-
-      if (
-        !armyName ||
-        !time ||
-        !serverName
-      ) {
-
-        return message.reply(
-          "`!invasion ARMY TIME SERVER`"
-        );
-      }
-
-
-      const embed =
-        new EmbedBuilder()
-
-          .setTitle(
-            "🚨 Invasion"
-          )
-
-          .setDescription(
-
-            `**Army:** ${armyName}\n` +
-
-            `**Time:** ${time}\n` +
-
-            `**Server:** ${serverName}`
-          );
-
-
-      await message.channel.send({
-        embeds: [embed]
-      });
-
-
-      await log(
-        `🚨 Invasion: ${armyName} → ${serverName}`
-      );
-
-
-      return;
-    }
-
-
-    /* =========================
-       PROMOTE / DEMOTE
-    ========================= */
-
-    if (
-      command === "promote" ||
-      command === "demote"
-    ) {
-
-      if (!officer(message)) {
-
-        return message.reply(
-          "❌ Head Officers only."
-        );
-      }
-
-
-      const member =
-        message.mentions.members.first();
-
-
-      const parts =
-        args
-
-          .filter(
-            x =>
-              !x.startsWith("<@")
-          )
-
-          .join(" ")
-
-          .split("|")
-
-          .map(
-            x => x.trim()
-          );
-
-
-      if (
-        !member ||
-        !parts[0]
-      ) {
-
-        return message.reply(
-          `Usage: \`!${command} @USER NEW | OLD\``
-        );
-      }
-
-
-      const newRole =
-        message.guild.roles.cache.find(
-          r =>
-            r.name.toLowerCase() ===
-            parts[0].toLowerCase()
-        );
-
-
-      const oldRole =
-        parts[1]
-
-          ? message.guild.roles.cache.find(
-              r =>
-                r.name.toLowerCase() ===
-                parts[1].toLowerCase()
-            )
-
-          : null;
-
-
-      if (!newRole) {
-
-        return message.reply(
-          "❌ New role not found."
-        );
-      }
-
-
-      if (oldRole) {
-
-        await member.roles
-          .remove(oldRole)
-          .catch(
-            () => {}
-          );
-      }
-
-
-      await member.roles
-        .add(newRole)
-        .catch(
-          () => {}
-        );
-
-
-      await log(
-
-        `${
-          command === "promote"
-            ? "⬆️"
-            : "⬇️"
-        } ` +
-
-        `${member.user.tag} → ${newRole.name}`
-      );
-
-
-      return message.reply(
-        `✅ ${member} is now **${newRole.name}**.`
-      );
-    }
-
-
-    /* =========================
-       NEWS
-    ========================= */
-
-    if (command === "news") {
-
-      if (!staff(message)) {
-
-        return message.reply(
-          "❌ Staff only."
-        );
-      }
-
-
-      const [
-        headline,
-        article,
-        author,
-        link
-      ] =
-        args
-          .join(" ")
-          .split("|")
-          .map(
-            x => x.trim()
-          );
-
-
-      if (
-        !headline ||
-        !article
-      ) {
-
-        return message.reply(
-          "`!news HEADLINE | ARTICLE | AUTHOR | LINK`"
-        );
-      }
-
-
-      const embed =
-        new EmbedBuilder()
-
-          .setTitle(
-            `📰 ${headline}`
-          )
-
-          .setDescription(
-            article
-          )
-
-          .setFooter({
-            text:
-              `By ${
-                author ||
-                message.author.username
-              }`
-          });
-
-
-      if (
-        link &&
-        link.startsWith("http")
-      ) {
-
-        embed.setURL(link);
-      }
-
-
-      await message.channel.send({
-        embeds: [embed]
-      });
-
-
-      await log(
-        `📰 News posted: ${headline}`
-      );
-
-
-      return;
-    }
-
 
     /* =========================
        INVITE
     ========================= */
 
     if (command === "invite") {
+      return message.reply(
+        `Join the CP 24/7 Discord server: ${INVITE}`
+      );
+    }
+
+    // Section 5 will add army registration and removal.
+ 
+    /* =========================
+       ARMY MANAGEMENT
+    ========================= */
+
+    if (command === "army") {
+      if (!staff(message)) {
+        return message.reply("You need the staff role to manage armies.");
+      }
+
+      const action = args.shift()?.toLowerCase();
+
+      /* =========================
+         REGISTER ARMY
+      ========================= */
+
+      if (action === "register") {
+        const parts = args.join(" ").split("|").map(x => x.trim());
+
+        const name = parts[0];
+        const hex = parts[1] || "#000000";
+        const link = parts[2] || "";
+        const leaders = parts[3] || "";
+
+        if (!name) {
+          return message.reply(
+            "Usage: `!army register NAME | HEX | LINK | LEADERS`"
+          );
+        }
+
+        if (army(name)) {
+          return message.reply("That army is already registered.");
+        }
+
+        if (!/^#[0-9a-fA-F]{6}$/.test(hex)) {
+          return message.reply(
+            "Please provide a valid hex color, such as `#3498DB`."
+          );
+        }
+
+        let role = message.guild.roles.cache.find(
+          r => r.name.toLowerCase() === name.toLowerCase()
+        );
+
+        if (!role) {
+          try {
+            role = await message.guild.roles.create({
+              name,
+              color: hex,
+              reason: `CP 24/7 Army registration: ${name}`
+            });
+          } catch (error) {
+            console.error("Could not create army role:", error);
+            return message.reply(
+              "I couldn't create the army role. Check my Manage Roles permission and role position."
+            );
+          }
+        }
+
+        armies[name] = {
+          points: 1000,
+          hex,
+          link,
+          leaders,
+          land: [],
+          roleId: role.id
+        };
+
+        try {
+          await saveArmies();
+        } catch (error) {
+          console.error("Could not save army:", error);
+          delete armies[name];
+
+          return message.reply(
+            "The army could not be saved to MongoDB. Please check the database connection."
+          );
+        }
+
+        await log(`Army registered: ${name} | Role ID: ${role.id}`);
+
+        return message.reply(
+          `Army registered successfully!\n\n` +
+          `**Name:** ${name}\n` +
+          `**Starting points:** 1,000\n` +
+          `**Color:** ${hex}\n` +
+          `**Leaders:** ${leaders || "Not specified"}\n` +
+          `**Role:** <@&${role.id}>`
+        );
+      }
+
+      /* =========================
+         REMOVE ARMY
+      ========================= */
+
+      if (action === "remove") {
+        const name = army(args.join(" "));
+
+        if (!name) {
+          return message.reply("I couldn't find that registered army.");
+        }
+
+        const roleId = armies[name].roleId;
+
+        const role = roleId
+          ? message.guild.roles.cache.get(roleId)
+          : message.guild.roles.cache.find(
+              r => r.name.toLowerCase() === name.toLowerCase()
+            );
+
+        if (role) {
+          try {
+            await role.delete(`CP 24/7 Army removed: ${name}`);
+          } catch (error) {
+            console.error("Could not delete army role:", error);
+
+            return message.reply(
+              "I couldn't delete the army role. Check my Manage Roles permission and role position. The army has not been removed."
+            );
+          }
+        }
+
+        const previousArmy = armies[name];
+
+        delete armies[name];
+
+        // Return the army's land to Freeland.
+        for (const serverName of SERVERS) {
+          if (map[serverName] === name) {
+            map[serverName] = "Freeland";
+          }
+        }
+
+        try {
+          await save();
+        } catch (error) {
+          console.error("Could not save army removal:", error);
+
+          armies[name] = previousArmy;
+
+          return message.reply(
+            "The removal could not be saved. Check MongoDB and review the map before trying again."
+          );
+        }
+
+        await log(`Army removed: ${name}`);
+
+        return message.reply(
+          `**${name}** has been removed, and its land has been returned to Freeland.`
+        );
+      }
 
       return message.reply(
-        INVITE
+        "Use `!army register NAME | HEX | LINK | LEADERS` or `!army remove NAME`."
       );
     }
-  }
-);
 
+    // Section 6 will add map and land management.
+  
+    /* =========================
+       LAND MANAGEMENT
+    ========================= */
 
-/* =========================
-   MEMBER JOIN
-========================= */
+    if (command === "land") {
+      if (!officer(message)) {
+        return message.reply(
+          "Only Head Officers can manage server ownership."
+        );
+      }
 
-client.on(
-  "guildMemberAdd",
-  member => {
+      const action = args.shift()?.toLowerCase();
 
-    log(
-      `📥 **Joined:** ${member.user.tag}`
-    );
-  }
-);
+      const parts = args
+        .join(" ")
+        .split("|")
+        .map(value => value.trim());
 
+      /* =========================
+         ADD OR TRANSFER LAND
+      ========================= */
 
-/* =========================
-   MEMBER LEAVE
-========================= */
+      if (action === "add") {
+        const serverName = server(parts[0]);
+        const armyName = army(parts.slice(1).join(" | "));
 
-client.on(
-  "guildMemberRemove",
-  member => {
+        if (!serverName) {
+          return message.reply(
+            "Invalid server. Check the 25 registered server names."
+          );
+        }
 
-    log(
-      `📤 **Left:** ${member.user.tag}`
-    );
-  }
-);
+        if (!armyName) {
+          return message.reply(
+            "Invalid army. Register the army first."
+          );
+        }
 
+        const previousOwner = map[serverName] || "Freeland";
 
-/* =========================
-   MESSAGE DELETE
-========================= */
+        // Change ownership in the world map.
+        map[serverName] = armyName;
 
-client.on(
-  "messageDelete",
-  message => {
+        // Keep the army's land list synchronized.
+        for (const name of Object.keys(armies)) {
+          if (name === "_system") continue;
 
-    if (
-      !message.author?.bot
-    ) {
+          if (!Array.isArray(armies[name].land)) {
+            armies[name].land = [];
+          }
 
-      log(
+          armies[name].land =
+            armies[name].land.filter(
+              landName => landName !== serverName
+            );
+        }
 
-        `🗑️ **Deleted:** ${
-          message.author?.tag ||
-          "Unknown"
-        }\n` +
+        if (!Array.isArray(armies[armyName].land)) {
+          armies[armyName].land = [];
+        }
 
-        `${message.content || ""}`
+        if (!armies[armyName].land.includes(serverName)) {
+          armies[armyName].land.push(serverName);
+        }
+
+        try {
+          await save();
+        } catch (error) {
+          console.error("Could not save land ownership:", error);
+
+          return message.reply(
+            "The ownership change could not be saved. Check MongoDB and review the map."
+          );
+        }
+
+        await log(
+          `Land ownership changed: ${serverName} | ${previousOwner} → ${armyName}`
+        );
+
+        return message.reply(
+          `**${serverName}** now belongs to **${armyName}**.\n` +
+          `Previous owner: **${previousOwner}**`
+        );
+      }
+
+      /* =========================
+         REMOVE LAND
+      ========================= */
+
+      if (action === "remove") {
+        const serverName = server(parts.join(" | "));
+
+        if (!serverName) {
+          return message.reply(
+            "Invalid server. Check the registered server names."
+          );
+        }
+
+        const previousOwner = map[serverName] || "Freeland";
+
+        map[serverName] = "Freeland";
+
+        for (const name of Object.keys(armies)) {
+          if (name === "_system") continue;
+
+          if (Array.isArray(armies[name].land)) {
+            armies[name].land =
+              armies[name].land.filter(
+                landName => landName !== serverName
+              );
+          }
+        }
+
+        try {
+          await save();
+        } catch (error) {
+          console.error("Could not save land removal:", error);
+
+          return message.reply(
+            "The ownership change could not be saved. Check MongoDB and review the map."
+          );
+        }
+
+        await log(
+          `Land returned to Freeland: ${serverName} | Previous owner: ${previousOwner}`
+        );
+
+        return message.reply(
+          `**${serverName}** has been returned to Freeland.`
+        );
+      }
+
+      return message.reply(
+        "Use `!land add SERVER | ARMY` or `!land remove SERVER`."
       );
     }
-  }
-);
 
+    // Section 7 will add event scheduling and staff promotion commands.
+    
+    /* =========================
+       BATTLE SCHEDULING
+    ========================= */
 
-/* =========================
-   MESSAGE EDIT
-========================= */
+    if (command === "battle") {
+      if (!staff(message)) {
+        return message.reply("Staff only.");
+      }
 
-client.on(
-  "messageUpdate",
-  (oldMessage, newMessage) => {
+      const parts = args.join(" ").split("|").map(x => x.trim());
 
-    if (
-      oldMessage.author?.bot ||
-      oldMessage.content ===
-        newMessage.content
-    ) {
+      if (parts.length < 3 || parts.some(x => !x)) {
+        return message.reply(
+          "Usage: `!battle ARMY | DATE AND TIME | OPPONENT`"
+        );
+      }
 
-      return;
-    }
+      const [armyName, time, opponent] = parts;
+      const registeredArmy = army(armyName);
 
+      if (!registeredArmy) {
+        return message.reply("That army is not registered.");
+      }
 
-    log(
+      try {
+        const event = await message.guild.scheduledEvents.create({
+          name: `${registeredArmy} vs ${opponent}`,
+          scheduledStartTime: new Date(time),
+          scheduledEndTime: new Date(
+            new Date(time).getTime() + 60 * 60 * 1000
+          ),
+          privacyLevel: 2,
+          entityType: 3,
+          entityMetadata: {
+            location: "Club Penguin 24/7"
+          },
+          description:
+            `Scheduled battle\nArmy: ${registeredArmy}\nOpponent: ${opponent}`
+        });
 
-      `✏️ **Edited:** ${
-        oldMessage.author?.tag
-      }\n` +
+        await log(`Battle event created: ${event.name}`);
 
-      `Before: ${
-        oldMessage.content
-      }\n` +
+        return message.reply(
+          `Battle event created: **${event.name}**\n${event.url}`
+        );
+      } catch (error) {
+        console.error("Battle event error:", error);
 
-      `After: ${
-        newMessage.content
-      }`
-    );
-  }
-);
-
-
-/* =========================
-   MONTHLY RESET
-========================= */
-
-setInterval(
-  async () => {
-
-    if (!database) return;
-
-
-    const month =
-      new Date().getMonth();
-
-
-    if (
-      armies._system.month ===
-      month
-    ) {
-
-      return;
-    }
-
-
-    const snapshot = {};
-
-
-    for (
-      const name of
-      Object.keys(armies)
-    ) {
-
-      if (
-        name !== "_system"
-      ) {
-
-        snapshot[name] =
-          armies[name].points ||
-          0;
+        return message.reply(
+          "I couldn't create the event. Check the date/time and my Manage Events permission."
+        );
       }
     }
 
+    /* =========================
+       INVASION SCHEDULING
+    ========================= */
 
-    const year =
-      new Date().getFullYear();
+    if (command === "invasion") {
+      if (!staff(message)) {
+        return message.reply("Staff only.");
+      }
 
+      const parts = args.join(" ").split("|").map(x => x.trim());
 
-    const key =
-      `${year}-${month}`;
+      if (parts.length < 3 || parts.some(x => !x)) {
+        return message.reply(
+          "Usage: `!invasion ARMY | DATE AND TIME | SERVER`"
+        );
+      }
 
+      const [armyName, time, serverInput] = parts;
+      const registeredArmy = army(armyName);
+      const serverName = server(serverInput);
+      const start = new Date(time);
 
-    armies._system.history ||=
-      {};
+      if (!registeredArmy) {
+        return message.reply("That army is not registered.");
+      }
 
+      if (!serverName) {
+        return message.reply("That server is not on the CP 24/7 map.");
+      }
 
-    armies._system.history[key] =
-      snapshot;
+      if (Number.isNaN(start.getTime()) || start <= new Date()) {
+        return message.reply(
+          "Enter a valid future date and time, such as `2026-12-01T20:00:00Z`."
+        );
+      }
 
+      try {
+        const event = await message.guild.scheduledEvents.create({
+          name: `${registeredArmy} invasion — ${serverName}`,
+          scheduledStartTime: start,
+          scheduledEndTime: new Date(start.getTime() + 60 * 60 * 1000),
+          privacyLevel: 2,
+          entityType: 3,
+          entityMetadata: {
+            location: serverName
+          },
+          description:
+            `Scheduled invasion\nArmy: ${registeredArmy}\nTarget server: ${serverName}`
+        });
 
-    armies._system.month =
-      month;
+        await log(`Invasion event created: ${event.name}`);
 
+        return message.reply(
+          `Invasion event created: **${event.name}**\n${event.url}`
+        );
+      } catch (error) {
+        console.error("Invasion event error:", error);
 
-    for (
-      const name of
-      Object.keys(armies)
-    ) {
-
-      if (
-        name !== "_system"
-      ) {
-
-        armies[name].points =
-          1000;
+        return message.reply(
+          "I couldn't create the event. Check the date/time and my Manage Events permission."
+        );
       }
     }
 
+    /* =========================
+       PROMOTE / DEMOTE
+    ========================= */
 
-    await saveArmies();
+    if (command === "promote" || command === "demote") {
+      if (!officer(message)) {
+        return message.reply("Only Head Officers can change staff roles.");
+      }
 
+      const target = message.mentions.members.first();
+      const parts = args.join(" ").split("|").map(x => x.trim());
 
-    await log(
-      "🔄 Monthly CP 24/7 points reset. All armies are back to 1000 points."
-    );
+      if (!target || parts.length < 2 || !parts[0] || !parts[1]) {
+        return message.reply(
+          `Usage: \`!${command} @USER NEW ROLE ID | OLD ROLE ID\``
+        );
+      }
 
+      const newRole = message.guild.roles.cache.get(parts[0]);
+      const oldRole = message.guild.roles.cache.get(parts[1]);
 
-    console.log(
-      "🔄 Monthly points reset completed."
-    );
+      if (!newRole || !oldRole) {
+        return message.reply(
+          "I couldn't find one of those roles. Use the Discord role IDs."
+        );
+      }
 
-  },
+      try {
+        await target.roles.add(newRole);
+        await target.roles.remove(oldRole);
 
-  60000
-);
+        await log(
+          `${command.toUpperCase()}: ${target.user.tag} | ${oldRole.name} → ${newRole.name}`
+        );
 
+        return message.reply(
+          `${target} has been ${command === "promote" ? "promoted" : "demoted"} from **${oldRole.name}** to **${newRole.name}**.`
+        );
+      } catch (error) {
+        console.error("Role change error:", error);
+
+        return message.reply(
+          "I couldn't update the roles. Check my Manage Roles permission and role hierarchy."
+        );
+      }
+    }
+
+    /* =========================
+       NEWS PUBLISHING
+    ========================= */
+
+    if (command === "news") {
+      if (!message.member.roles.cache.has(EDITOR_ROLE_ID)) {
+        return message.reply("Only the Editor-in-Chief can publish news.");
+      }
+
+      const parts = args.join(" ").split("|").map(x => x.trim());
+
+      if (parts.length < 3 || !parts[0] || !parts[1] || !parts[2]) {
+        return message.reply(
+          "Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`"
+        );
+      }
+
+      const [headline, article, author, link = ""] = parts;
+
+      const embed = new EmbedBuilder()
+        .setTitle(headline.slice(0, 256))
+        .setDescription(article.slice(0, 4000))
+        .setAuthor({ name: author.slice(0, 256) })
+        .setTimestamp();
+
+      if (/^https?:\/\/\S+$/i.test(link)) {
+        embed.setURL(link);
+      }
+
+      await log({
+        embeds: [embed]
+      });
+
+      return message.reply({
+        content: "News submitted.",
+        embeds: [embed]
+      });
+    }
+
+    // Section 8 will close the handler and start the bot.
+  } catch (error) {
+    console.error("Command handler error:", error);
+
+    if (message.guild) {
+      await message.reply(
+        "An unexpected error occurred while processing that command."
+      ).catch(() => {});
+    }
+  }
+});
 
 /* =========================
-   START DATABASE + BOT
+   START WEB SERVER
 ========================= */
 
-async function start() {
+const PORT = process.env.PORT || 3000;
 
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`CP 24/7 website API listening on port ${PORT}`);
+});
+
+/* =========================
+   START BOT AND DATABASE
+========================= */
+
+async function startBot() {
   try {
-
     await connectDatabase();
 
-    await client.login(
-      process.env.TOKEN
-    );
+    if (!process.env.DISCORD_TOKEN) {
+      throw new Error("DISCORD_TOKEN is missing from environment variables.");
+    }
 
+    await client.login(process.env.DISCORD_TOKEN);
+
+    console.log("CP 24/7 bot startup complete.");
   } catch (error) {
-
-    console.error(
-      "❌ Failed to start bot:"
-    );
-
-    console.error(error);
-
+    console.error("Bot startup failed:", error);
     process.exit(1);
   }
 }
 
-
-/* =========================
-   TOKEN CHECK
-========================= */
-
-if (!process.env.TOKEN) {
-
-  console.error(
-    "❌ TOKEN is missing!"
-  );
-
-  process.exit(1);
-}
-
-
-start();
+startBot();
