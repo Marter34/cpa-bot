@@ -1478,45 +1478,110 @@ if (command === "news") {
   const embed = new EmbedBuilder()
     .setColor("#3498DB")
     .setTitle(newsPost.headline)
-    .setDescription(newsPost.article.slice(0, 4000))
-    .setAuthor({ name: newsPost.author })
-    .setFooter({ text: "Club Penguin 24/7 News" })
-    .setTimestamp(publishedAt);
+/* =========================
+       PUBLISH NEWS
+    ========================= */
 
-  if (articleUrl) embed.setURL(articleUrl);
-  if (thumbnailUrl) embed.setThumbnail(thumbnailUrl);
+    if (command === "news") {
+      if (!message.member?.roles.cache.has(EDITOR_ROLE_ID)) {
+        return message.reply(
+          "Only the Editor-in-Chief can publish news."
+        );
+      }
 
-  try {
-const result = await newsCollection.insertOne(newsPost);
+      if (!newsCollection) {
+        return message.reply("The news database is not ready yet.");
+      }
 
-    try {
-      await message.channel.send({ embeds: [embed] });
-    } catch (publishError) {
-      await newsCollection.deleteOne({ _id: result.insertedId });
-      throw publishError;
+      const input = message.content.slice(PREFIX.length).trim();
+      const fields = input
+        .slice("news".length)
+        .trim()
+        .split("|")
+        .map(field => field.trim());
+
+      const [headline, article, author, link = "", thumbnail = ""] = fields;
+
+      if (!headline || !article || !author) {
+        return message.reply(
+          "Usage: !news HEADLINE | ARTICLE | AUTHOR | LINK | THUMBNAIL_URL"
+        );
+      }
+
+      const validWebUrl = value => {
+        if (!value) return null;
+
+        try {
+          const url = new URL(value);
+          if (url.protocol === "https:" || url.protocol === "http:") {
+            return url.href;
+          }
+        } catch (_) {}
+
+        return null;
+      };
+
+      const articleUrl = validWebUrl(link);
+      const thumbnailUrl = validWebUrl(thumbnail);
+
+      if (link && !articleUrl) {
+        return message.reply("The article link must be a valid HTTP or HTTPS URL.");
+      }
+
+      if (thumbnail && !thumbnailUrl) {
+        return message.reply("The thumbnail must be a valid HTTP or HTTPS URL.");
+      }
+
+      const publishedAt = new Date();
+
+      const newsPost = {
+        headline: headline.slice(0, 256),
+        article: article.slice(0, 10000),
+        author: author.slice(0, 256),
+        link: articleUrl || "",
+        thumbnail: thumbnailUrl || "",
+        publishedAt,
+        publishedBy: message.author.tag
+      };
+
+      const embed = new EmbedBuilder()
+        .setColor("#3498DB")
+        .setTitle(newsPost.headline)
+        .setDescription(newsPost.article.slice(0, 4000))
+        .setAuthor({ name: newsPost.author })
+        .setFooter({ text: "Club Penguin 24/7 News" })
+        .setTimestamp(publishedAt);
+
+      if (articleUrl) embed.setURL(articleUrl);
+      if (thumbnailUrl) embed.setThumbnail(thumbnailUrl);
+
+      try {
+        const result = await newsCollection.insertOne(newsPost);
+
+        try {
+          await message.channel.send({ embeds: [embed] });
+        } catch (publishError) {
+          await newsCollection.deleteOne({ _id: result.insertedId });
+          throw publishError;
+        }
+
+        await log({
+          content: `News published by ${message.author.tag}`,
+          embeds: [embed]
+        });
+
+        await message.reply("News published and saved for the website!");
+      } catch (error) {
+        console.error("News publishing error:", error);
+        await message.reply(
+          "I couldn't save or publish the news. Check the bot logs for details."
+        ).catch(() => {});
+      }
+
+      return;
     }
 
-    await log({
-      content: `News published by ${message.author.tag}`,
-      embeds: [embed]
-    });
-
-    await message.reply(
-      "News published and saved for the website!"
-    );
-  } catch (error) {
-    console.error("News publishing error:", error);
-
-    await message.reply(
-      "I couldn't save or publish the news. Check the bot logs for details."
-    ).catch(() => {});
-  }
-
-  return;
-  }
-
-
-    // Section 8 will close the handler and start the bot.
+    // End of command handling.
   } catch (error) {
     console.error("Command handler error:", error);
 
