@@ -118,6 +118,7 @@ const mongoClient =
 
 let database;
 let stateCollection;
+let newsCollection;
 
 let map = {};
 let armies = {};
