@@ -1296,7 +1296,7 @@ if (command === "news") {
     );
   }
 
-  const input = message.content.slice(PREFIX.length).trim();
+
   const fields = input.slice("news".length).trim()
     .split("|")
     .map(field => field.trim());
