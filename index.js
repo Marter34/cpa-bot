@@ -12,7 +12,6 @@ const {
 } = require('discord.js');
 
 const express = require('express');
-const cors = require('cors');
 const { MongoClient } = require('mongodb');
 
 const PREFIX = '!';
@@ -75,6 +74,31 @@ const client = new Client({
 const app = express();
 
 app.disable('x-powered-by');
+
+// Allow the GitHub Pages website to access the API.
+app.use((req, res, next) => {
+  const allowedOrigins = [
+    'https://marter34.github.io'
+  ];
+
+  const origin = req.headers.origin;
+
+  if (allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+
+  next();
+});
+
+app.use(express.json());
 
 app.get('/', (_req, res) => {
   res.json({
