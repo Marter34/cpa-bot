@@ -1112,6 +1112,7 @@ client.on('messageCreate', async message => {
   }
 });
 
+
 /* =========================
    MAINTENANCE BUTTONS
    ========================= */
@@ -1131,30 +1132,63 @@ client.on('interactionCreate', async interaction => {
 
   const [action, ownerId] = customId.split(':');
 
+  // Acknowledge the click immediately so it doesn't expire.
+  try {
+    await interaction.deferUpdate();
+  } catch (error) {
+    console.error(
+      'Could not acknowledge maintenance button:',
+      error.code || error.message
+    );
+    return;
+  }
+
+  // Only the person who opened the confirmation can use it.
   if (interaction.user.id !== ownerId) {
-    return interaction.reply({
-      content: 'Only the person who ran `!maintenance` can use these buttons.',
-      ephemeral: true
-    });
+    try {
+      await interaction.followUp({
+        content:
+          'Only the person who ran `!maintenance` can use these buttons.',
+        flags: 64
+      });
+    } catch (error) {
+      console.error('Could not send button permission notice:', error);
+    }
+    return;
   }
 
   if (!isStaff(interaction.member)) {
-    return interaction.reply({
-      content: 'You no longer have permission to change maintenance mode.',
-      ephemeral: true
-    });
+    try {
+      await interaction.followUp({
+        content:
+          'You no longer have permission to change maintenance mode.',
+        flags: 64
+      });
+    } catch (error) {
+      console.error('Could not send staff permission notice:', error);
+    }
+    return;
   }
 
   if (action === 'maint_cancel') {
-    return interaction.update({
-      content: 'Maintenance change cancelled. Nothing was changed.',
-      components: []
-    });
+    try {
+      await interaction.message.edit({
+        content: 'Maintenance change cancelled. Nothing was changed.',
+        components: []
+      });
+    } catch (error) {
+      console.error('Could not update cancelled confirmation:', error);
+    }
+    return;
   }
 
   const enabled = action === 'maint_enable';
 
   try {
+    if (!databaseReady || !stateCollection) {
+      throw new Error('Database is not ready');
+    }
+
     await stateCollection.updateOne(
       { _id: 'maintenance' },
       {
@@ -1166,6 +1200,7 @@ client.on('interactionCreate', async interaction => {
       { upsert: true }
     );
 
+    // Update the in-memory state after MongoDB saves successfully.
     maintenanceMode = enabled;
 
     await logAction(
@@ -1174,24 +1209,30 @@ client.on('interactionCreate', async interaction => {
       `${enabled ? 'Enabled' : 'Disabled'} by ${interaction.user.tag}`
     );
 
-    return interaction.update({
+    await interaction.message.edit({
       content: enabled
         ? 'Maintenance mode is now **ENABLED**. Regular members will receive the maintenance notice when they run bot commands.'
         : 'Maintenance mode is now **DISABLED**. Regular members can use bot commands again.',
       components: []
     });
   } catch (error) {
-    console.error(
-      'Could not update maintenance mode:',
-      error
-    );
+    console.error('Could not update maintenance mode:', error);
 
-    return interaction.reply({
-      content: 'I could not update maintenance mode because saving to MongoDB failed.',
-      ephemeral: true
-    });
+    try {
+      await interaction.followUp({
+        content:
+          'I could not update maintenance mode because saving to MongoDB failed. Check the Render logs.',
+        flags: 64
+      });
+    } catch (followUpError) {
+      console.error(
+        'Could not send maintenance error notice:',
+        followUpError
+      );
+    }
   }
 });
+
 
 /* =========================
    MEMBER LOGGING
