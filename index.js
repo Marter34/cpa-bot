@@ -7,39 +7,25 @@ const {
   Partials,
   EmbedBuilder,
   ActivityType,
-  GuildScheduledEventEntityType,
-  GuildScheduledEventPrivacyLevel
 } = require("discord.js");
 
 const express = require("express");
 const { MongoClient } = require("mongodb");
 
-/* =========================
-   SETTINGS
-========================= */
+/* =====================================
+   CONFIGURATION
+===================================== */
 
 const PREFIX = "!";
+const PORT = Number(process.env.PORT) || 3000;
+const DB_NAME = process.env.MONGODB_DB || "cp247";
+
 const HEAD_OFFICER_ROLE_ID = "1554986440302133268";
 const STAFF_ROLE_ID = "1554986440302133268";
 const EDITOR_ROLE_ID = "1554994344560164865";
-const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID;
+
+const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || "";
 const INVITE = "https://discord.gg/dy26j5aqvA";
-const MAINTENANCE_MODE = true;
-
-const MAINTENANCE_ANNOUNCEMENT = `📢 PUBLIC SERVICE ANNOUNCEMENT
-
-**Club Penguin 24/7 — Temporary Leave of Absence**
-
-Club Penguin 24/7 is temporarily pausing operations until ongoing leadership issues have been addressed.
-
-Activities may remain paused until further notice. This is a temporary leave, not a permanent closure.
-
-**Questions or concerns?**
-Contact contact.cp247@proton.me
-
-Thank you for your patience.
-
-— Club Penguin 24/7 Leadership`;
 
 const SERVERS = [
   "Frosty Falls",
@@ -66,12 +52,29 @@ const SERVERS = [
   "Frosty Harbor",
   "Icebound",
   "Snowstorm",
-  "Polar Point"
+  "Polar Point",
 ];
 
-/* =========================
-   DISCORD CLIENT
-========================= */
+if (!process.env.MONGODB_URI) {
+  console.error("Missing MONGODB_URI environment variable.");
+  process.exit(1);
+}
+
+if (!process.env.DISCORD_TOKEN) {
+  console.error("Missing DISCORD_TOKEN environment variable.");
+  process.exit(1);
+}
+
+/* =====================================
+   CLIENTS
+===================================== */
+
+const app = express();
+
+const mongoClient = new MongoClient(
+  process.env.MONGODB_URI,
+  { serverSelectionTimeoutMS: 15000 }
+);
 
 const client = new Client({
   intents: [
@@ -79,17 +82,36 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildMessageReactions,
-    GatewayIntentBits.DirectMessages
+    GatewayIntentBits.DirectMessages,
   ],
-  partials: [Partials.Channel]
+  partials: [Partials.Channel],
 });
 
-/* =========================
-   WEBSITE SERVER
-========================= */
+/* =====================================
+   DATABASE STATE
+===================================== */
 
-const app = express();
+let database = null;
+let stateCollection = null;
+let newsCollection = null;
+let databaseReady = false;
+
+const defaultMap = Object.fromEntries(
+  SERVERS.map(name => [name, "Freeland"])
+);
+
+let map = { ...defaultMap };
+
+let armies = {
+  _system: {
+    month: new Date().getMonth(),
+    history: {},
+  },
+};
+
+/* =====================================
+   HTTP API
+===================================== */
 
 app.use((req, res, next) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -104,80 +126,182 @@ app.use((req, res, next) => {
 });
 
 app.get("/", (_req, res) => {
-  res.send("CP 24/7 Bot Online!");
+  res.json({
+    success: true,
+    service: "Club Penguin 24/7 API",
+    database: databaseReady ? "connected" : "starting",
+  });
 });
 
-/* =========================
-   MONGODB
-========================= */
+/* WORLD MAP API */
 
-if (!process.env.MONGODB_URI) {
-  console.error("MONGODB_URI is missing!");
-  process.exit(1);
-}
+app.get("/api/map", async (_req, res) => {
+  if (!databaseReady) {
+    return res.status(503).json({
+      success: false,
+      error: "Database is still starting",
+    });
+  }
 
-const mongoClient = new MongoClient(
-  process.env.MONGODB_URI
-);
+  try {
+    const document = await stateCollection.findOne({
+      _id: "map",
+    });
 
-let database;
-let stateCollection;
-let newsCollection;
+    const savedMap = document?.data || map;
 
-let map = {};
-let armies = {};
+    const servers = SERVERS.map(name => {
+      const value = savedMap[name];
 
-const defaultMap = Object.fromEntries(
-  SERVERS.map(server => [server, "Freeland"])
-);
+      // Support older map values stored as objects.
+      const owner =
+        typeof value === "string"
+          ? value
+          : value?.owner || "Freeland";
 
-const defaultSystem = {
-  month: new Date().getMonth(),
-  history: {}
-};
+      return { name, owner };
+    });
 
-/* =========================
-   DATABASE CONNECTION
-========================= */
+    return res.json({
+      success: true,
+      servers,
+      updatedAt: document?.updatedAt || null,
+    });
+  } catch (error) {
+    console.error("Map API error:", error);
 
-async function connectDatabase() {
-  await mongoClient.connect();
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load the world map",
+    });
+  }
+});
 
-  database = mongoClient.db(
-    process.env.MONGODB_DB || "cp247"
-  );
+/* ARMIES API */
 
-  stateCollection = database.collection("botState");
-  newsCollection = database.collection("news");
+app.get("/api/armies", async (_req, res) => {
+  if (!databaseReady) {
+    return res.status(503).json({
+      success: false,
+      error: "Database is still starting",
+    });
+  }
 
-  console.log("Connected to MongoDB Atlas!");
+  try {
+    const document = await stateCollection.findOne({
+      _id: "armies",
+    });
 
-  await loadData();
+    const savedArmies = document?.data || armies;
 
-  console.log("CP 24/7 data loaded successfully!");
-}
+    const list = Object.entries(savedArmies)
+      .filter(([name, value]) =>
+        name !== "_system" &&
+        value &&
+        typeof value === "object"
+      )
+      .map(([name, data]) => ({
+        name,
+        points: Number(data.points ?? 1000),
+        hex: data.hex || "#000000",
+        link: data.link || "",
+        leaders: data.leaders || "",
+        land: Array.isArray(data.land) ? data.land : [],
+      }))
+      .sort((a, b) => b.points - a.points);
 
-/* =========================
-   LOAD SAVED DATA
-========================= */
+    return res.json({
+      success: true,
+      armies: list,
+      updatedAt: document?.updatedAt || null,
+    });
+  } catch (error) {
+    console.error("Armies API error:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load army rankings",
+    });
+  }
+});
+
+/* NEWS API */
+
+app.get("/api/news", async (_req, res) => {
+  if (!databaseReady) {
+    return res.status(503).json({
+      success: false,
+      error: "News database is still starting",
+    });
+  }
+
+  try {
+    const posts = await newsCollection
+      .find({})
+      .sort({ publishedAt: -1, createdAt: -1 })
+      .limit(100)
+      .toArray();
+
+    return res.json({
+      success: true,
+      news: posts.map(post => ({
+        id: String(post._id),
+        headline: post.headline || "Untitled",
+        article: post.article || post.report || "",
+        author: post.author || "CP 24/7 News",
+        link: post.link || "",
+        thumbnail: post.thumbnail || "",
+        publishedAt:
+          post.publishedAt || post.createdAt || null,
+      })),
+    });
+  } catch (error) {
+    console.error("News API error:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Unable to load news",
+    });
+  }
+});
+
+/* =====================================
+   DATABASE FUNCTIONS
+===================================== */
 
 async function loadData() {
   const [mapDocument, armyDocument] =
     await Promise.all([
       stateCollection.findOne({ _id: "map" }),
-      stateCollection.findOne({ _id: "armies" })
+      stateCollection.findOne({ _id: "armies" }),
     ]);
 
-  map = mapDocument?.data
-    ? { ...defaultMap, ...mapDocument.data }
-    : { ...defaultMap };
+  map = {
+    ...defaultMap,
+    ...(mapDocument?.data || {}),
+  };
 
-  armies = armyDocument?.data
-    ? { ...armyDocument.data }
-    : { _system: { ...defaultSystem } };
+  const savedArmies = armyDocument?.data || {};
+
+  // Convert an older array format to the object format.
+  if (Array.isArray(savedArmies)) {
+    armies = {};
+
+    for (const item of savedArmies) {
+      if (item?.name) {
+        const { name, ...data } = item;
+        armies[name] = data;
+      }
+    }
+  } else {
+    armies = { ...savedArmies };
+  }
 
   if (!armies._system) {
-    armies._system = { ...defaultSystem };
+    armies._system = {
+      month: new Date().getMonth(),
+      history: {},
+    };
   }
 
   if (!armies._system.history) {
@@ -190,8 +314,8 @@ async function loadData() {
       {
         $set: {
           data: map,
-          updatedAt: new Date()
-        }
+          updatedAt: new Date(),
+        },
       },
       { upsert: true }
     ),
@@ -201,20 +325,32 @@ async function loadData() {
       {
         $set: {
           data: armies,
-          updatedAt: new Date()
-        }
+          updatedAt: new Date(),
+        },
       },
       { upsert: true }
-    )
+    ),
   ]);
+
+  console.log("Map and army data loaded.");
 }
 
-/* =========================
-   SAVE FUNCTIONS
-========================= */
+async function connectDatabase() {
+  await mongoClient.connect();
+
+  database = mongoClient.db(DB_NAME);
+  stateCollection = database.collection("botState");
+  newsCollection = database.collection("news");
+
+  await loadData();
+
+  databaseReady = true;
+
+  console.log("MongoDB connected and data loaded.");
+}
 
 async function saveMap() {
-  if (!stateCollection) {
+  if (!databaseReady) {
     throw new Error("Database is not ready.");
   }
 
@@ -223,15 +359,15 @@ async function saveMap() {
     {
       $set: {
         data: map,
-        updatedAt: new Date()
-      }
+        updatedAt: new Date(),
+      },
     },
     { upsert: true }
   );
 }
 
 async function saveArmies() {
-  if (!stateCollection) {
+  if (!databaseReady) {
     throw new Error("Database is not ready.");
   }
 
@@ -240,182 +376,70 @@ async function saveArmies() {
     {
       $set: {
         data: armies,
-        updatedAt: new Date()
-      }
+        updatedAt: new Date(),
+      },
     },
     { upsert: true }
   );
 }
 
-async function save() {
-  await Promise.all([
-    saveMap(),
-    saveArmies()
-  ]);
+/* =====================================
+   HELPER FUNCTIONS
+===================================== */
+
+function isOfficer(member) {
+  return Boolean(
+    member?.roles?.cache?.has(HEAD_OFFICER_ROLE_ID)
+  );
 }
 
-/* =========================
-   WEBSITE API: WORLD MAP
-========================= */
+function isStaff(member) {
+  return Boolean(
+    member?.roles?.cache?.has(STAFF_ROLE_ID) ||
+    isOfficer(member)
+  );
+}
 
-app.get("/api/map", async (_req, res) => {
-  try {
-    if (!stateCollection) {
-      return res.status(503).json({
-        success: false,
-        error: "Database is still starting"
-      });
-    }
+function isEditor(member) {
+  return Boolean(
+    member?.roles?.cache?.has(EDITOR_ROLE_ID) ||
+    isOfficer(member)
+  );
+}
 
-    const document = await stateCollection.findOne({
-      _id: "map"
-    });
-
-    const currentMap = document?.data || map;
-
-    return res.json({
-      success: true,
-      servers: SERVERS.map(name => ({
-        name,
-        owner: currentMap[name] || "Freeland"
-      })),
-      updatedAt: document?.updatedAt || null
-    });
-  } catch (error) {
-    console.error("Website map API error:", error);
-
-    return res.status(500).json({
-      success: false,
-      error: "Unable to load the world map"
-    });
-  }
-});
-
-/* =========================
-   WEBSITE API: ARMIES
-========================= */
-
-app.get("/api/armies", async (_req, res) => {
-  try {
-    if (!stateCollection) {
-      return res.status(503).json({
-        success: false,
-        error: "Database is still starting"
-      });
-    }
-
-    const document = await stateCollection.findOne({
-      _id: "armies"
-    });
-
-    const currentArmies = document?.data || armies;
-
-    const list = Object.entries(currentArmies)
-      .filter(([name]) => name !== "_system")
-      .map(([name, data]) => ({
-        name,
-        points: Number(data.points) || 0,
-        hex: data.hex || "#000000",
-        link: data.link || "",
-        leaders: data.leaders || "",
-        land: Array.isArray(data.land)
-          ? data.land
-          : []
-      }))
-      .sort((a, b) => b.points - a.points);
-
-    return res.json({
-      success: true,
-      armies: list,
-      updatedAt: document?.updatedAt || null
-    });
-  } catch (error) {
-    console.error("Website armies API error:", error);
-
-    return res.status(500).json({
-      success: false,
-      error: "Unable to load army rankings"
-    });
-  }
-});
-
-/* =========================
-   WEBSITE API: NEWS
-========================= */
-
-app.get("/api/news", async (_req, res) => {
-  try {
-    if (!newsCollection) {
-      return res.status(503).json({
-        success: false,
-        error: "News database is still starting"
-      });
-    }
-
-    const posts = await newsCollection
-      .find({})
-      .sort({ publishedAt: -1 })
-      .limit(100)
-      .toArray();
-
-    return res.json({
-      success: true,
-      news: posts.map(post => ({
-        id: post._id.toString(),
-        headline: post.headline || "Untitled",
-        article: post.article || "",
-        author: post.author || "CP 24/7 News",
-        link: post.link || "",
-        thumbnail: post.thumbnail || "",
-        publishedAt: post.publishedAt || null
-      }))
-    });
-  } catch (error) {
-    console.error("Website news API error:", error);
-
-    return res.status(500).json({
-      success: false,
-      error: "Unable to load news"
-    });
-  }
-});
-
-/* =========================
-   HELPER FUNCTIONS
-========================= */
-
-function army(name) {
+function findArmy(name) {
   if (!name) return null;
 
   return Object.keys(armies).find(
-    item =>
-      item !== "_system" &&
-      item.toLowerCase() === name.trim().toLowerCase()
+    key =>
+      key !== "_system" &&
+      key.toLowerCase() === name.trim().toLowerCase()
   ) || null;
 }
 
-function server(name) {
+function findServer(name) {
   if (!name) return null;
 
   return SERVERS.find(
-    item =>
-      item.toLowerCase() === name.trim().toLowerCase()
+    item => item.toLowerCase() === name.trim().toLowerCase()
   ) || null;
 }
 
-function staff(message) {
-  return Boolean(
-    message.member?.roles.cache.has(STAFF_ROLE_ID)
-  );
+function armyList() {
+  return Object.entries(armies)
+    .filter(([name, data]) =>
+      name !== "_system" &&
+      data &&
+      typeof data === "object"
+    )
+    .map(([name, data]) => ({
+      name,
+      ...data,
+      points: Number(data.points ?? 1000),
+    }));
 }
 
-function officer(message) {
-  return Boolean(
-    message.member?.roles.cache.has(HEAD_OFFICER_ROLE_ID)
-  );
-}
-
-async function log(payload) {
+async function logAction(content) {
   if (!LOG_CHANNEL_ID) return;
 
   try {
@@ -423,47 +447,71 @@ async function log(payload) {
       await client.channels.fetch(LOG_CHANNEL_ID);
 
     if (channel?.isTextBased()) {
-      await channel.send(payload);
+      await channel.send({
+        content: String(content).slice(0, 1900),
+      });
     }
   } catch (error) {
-    console.error("Logging failed:", error.message);
+    console.error("Logging error:", error.message);
   }
 }
 
-async function points(name, amount) {
-  const registeredArmy = army(name);
+function requireDatabase(message) {
+  if (databaseReady) return false;
 
-  if (!registeredArmy) return false;
-
-  armies[registeredArmy].points =
-    (Number(armies[registeredArmy].points) || 0) +
-    amount;
-
-  await saveArmies();
+  message.reply(
+    "The database is still connecting. Please try again shortly."
+  ).catch(console.error);
 
   return true;
 }
 
-function validWebUrl(value) {
-  if (!value) return null;
-
-  try {
-    const url = new URL(value);
-
-    if (
-      url.protocol === "https:" ||
-      url.protocol === "http:"
-    ) {
-      return url.href;
-    }
-  } catch (_) {}
-
-  return null;
+function helpEmbed() {
+  return new EmbedBuilder()
+    .setColor(0x3498db)
+    .setTitle("CP 24/7 Bot Commands")
+    .setDescription("Available commands for Club Penguin 24/7.")
+    .addFields(
+      {
+        name: "General",
+        value:
+          "`!help` `!rules` `!map` `!armies` `!top10` `!lastmonth` `!invite` `!latestnews`",
+      },
+      {
+        name: "Army and Map — Staff",
+        value:
+          "`!army register <name>`\n" +
+          "`!army remove <name>`\n" +
+          "`!land add <server> | <army>`\n" +
+          "`!land remove <server>`\n" +
+          "`!points <add|remove|set> <amount> <army>`",
+      },
+      {
+        name: "Results — Staff",
+        value:
+          "`!battle <win|loss|draw> <army>`\n" +
+          "`!tournament <participate|win|runnerup> <army>`\n" +
+          "`!invasion <success|defend> <army>`",
+      },
+      {
+        name: "Moderation and Staff",
+        value:
+          "`!promote @user` `!demote @user`\n" +
+          "`!warn @user <reason>`\n" +
+          "`!kick @user <reason>`\n" +
+          "`!ban @user <reason>`\n" +
+          "`!news <headline> | <report>` (Editors)\n" +
+          "`!statusreport` (Head Officers)",
+      }
+    )
+    .setFooter({
+      text: "CP 24/7 • Use commands responsibly.",
+    });
 }
 
-/* =========================
-   BOT READY EVENT
-========================= */
+/* =====================================
+   DISCORD READY
+===================================== */
 
 client.once("ready", () => {
   console.log(`Logged in as ${client.user.tag}`);
@@ -471,117 +519,47 @@ client.once("ready", () => {
   client.user.setPresence({
     activities: [
       {
-        name: "Club Penguin 24/7 is on leave",
-        type: ActivityType.Watching
-      }
+        name: "Club Penguin 24/7",
+        type: ActivityType.Watching,
+      },
     ],
-    status: "dnd"
+    status: "online",
   });
-
-  console.log("Shutdown status activated.");
 });
 
-/* =========================
-   MESSAGE HANDLER
-   SECTION 2 CONTINUES HERE
-========================= */
+/* =====================================
+   COMMAND HANDLER
+===================================== */
 
 client.on("messageCreate", async message => {
+  if (message.author.bot || !message.guild) return;
+  if (!message.content.startsWith(PREFIX)) return;
+
+  const args = message.content
+    .slice(PREFIX.length)
+    .trim()
+    .split(/\s+/);
+
+  const command = (args.shift() || "").toLowerCase();
+  if (!command) return;
+
   try {
-    if (message.author.bot) return;
-  
-    if (MAINTENANCE_MODE && !isOfficer(message.member)) {
-      if (message.content.startsWith(PREFIX)) {
-        const attemptedCommand = message.content.slice(PREFIX.length).trim().split(/\s+/)[0]?.toLowerCase();
+    /* HELP */
 
-        if (attemptedCommand !== "help") {
-          return message.reply(MAINTENANCE_PSA);
-        }
-      }
-    }
-
-    // Send a direct message to all head officers with the current status.
-    if (message.content === `${PREFIX}statusreport`) {
-      if (!isOfficer(message.member)) {
-        return message.reply("You need the Head Officer role to use this command.");
-      }
-
-      const report = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle("CP 24/7 Bot Status")
-        .setDescription("Status report requested by staff.")
-        .addFields(
-          { name: "Maintenance Mode", value: MAINTENANCE_MODE ? "Enabled" : "Disabled", inline: true },
-          { name: "MongoDB", value: db ? "Connected" : "Disconnected", inline: true },
-          { name: "Registered Armies", value: String(armies.length), inline: true },
-          { name: "Registered Servers", value: String(map.length), inline: true },
-          { name: "News Reports", value: String(news.length), inline: true }
-        )
-        .setTimestamp();
-
-      await message.reply({ embeds: [report] });
-      return;
-    }
-
-    if (!message.content.startsWith(PREFIX)) return;
-
-    const args = message.content.slice(PREFIX.length).trim().split(/\s+/);
-    const command = (args.shift() || "").toLowerCase();
-
-    if (!command) return;
-
-    // HELP
     if (command === "help") {
-      const embed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle("CP 24/7 Bot Commands")
-        .setDescription(
-          MAINTENANCE_MODE
-            ? "The bot is currently on temporary leave. Most public commands are paused."
-            : "Available commands for CP 24/7."
-        )
-        .addFields(
-          {
-            name: "General",
-            value: [
-              "`!help` — Show this help menu",
-              "`!rules` — View server rules",
-              "`!map` — View the CP 24/7 world map",
-              "`!armies` — List registered armies",
-              "`!top10` — View the current top 10 armies",
-              "`!lastmonth` — View the previous month's scores",
-              "`!invite` — Get the server invite"
-            ].join("\n")
-          },
-          {
-            name: "Army Management",
-            value: [
-              "`!army register <name>` — Register an army (staff)",
-              "`!army remove <name>` — Remove an army (staff)",
-              "`!land add <server> <army>` — Assign land (staff)",
-              "`!land remove <server>` — Remove land assignment (staff)"
-            ].join("\n")
-          },
-          {
-            name: "Staff",
-            value: [
-              "`!promote @user` — Give a staff role (Head Officers)",
-              "`!demote @user` — Remove a staff role (Head Officers)",
-              "`!news <headline> | <report>` — Publish a news report (Editors)"
-            ].join("\n")
-          }
-        )
-        .setFooter({ text: "CP 24/7 • Use commands responsibly." });
-
-      return message.reply({ embeds: [embed] });
+      return message.reply({
+        embeds: [helpEmbed()],
+      });
     }
 
-    // INVITE
+    /* INVITE */
+
     if (command === "invite") {
       return message.reply(`Join CP 24/7: ${INVITE}`);
     }
 
-    // RULES
+    /* RULES */
+
     if (command === "rules") {
       const embed = new EmbedBuilder()
         .setColor(0xe74c3c)
@@ -594,707 +572,622 @@ client.on("messageCreate", async message => {
           "4. Follow staff instructions and Discord's Terms of Service.",
           "",
           "**Battle Rules**",
-          "1. Follow the rules agreed upon before the battle.",
+          "1. Follow rules agreed upon before a battle.",
           "2. Do not fake attendance or results.",
           "3. Staff may review disputed results.",
           "",
           "**Map Rules**",
-          "1. Only authorized staff may change server ownership.",
-          "2. Do not claim servers on behalf of an unregistered army.",
-          "3. Report map errors to staff."
+          "1. Only authorized staff may change ownership.",
+          "2. Do not claim servers for an unregistered army.",
+          "3. Report map errors to staff.",
         ].join("\n"));
 
       return message.reply({ embeds: [embed] });
     }
 
-    // MAP
-    if (command === "map") {
+    /* STATUS REPORT */
+
+    if (command === "statusreport") {
+      if (!isOfficer(message.member)) {
+        return message.reply(
+          "Only Head Officers can use this command."
+        );
+      }
+
+      const newsCount = databaseReady
+        ? await newsCollection.countDocuments({})
+        : 0;
+
       const embed = new EmbedBuilder()
         .setColor(0x3498db)
-        .setTitle("CP 24/7 World Map")
-        .setDescription(
-          map.length
-            ? map.map(server => {
-                const owner = server.owner || "Unclaimed";
-                return `**${server.name}** — ${owner}`;
-              }).join("\n")
-            : "The map has not been loaded yet."
+        .setTitle("CP 24/7 Bot Status")
+        .addFields(
+          {
+            name: "MongoDB",
+            value: databaseReady ? "Connected" : "Disconnected",
+            inline: true,
+          },
+          {
+            name: "Registered Armies",
+            value: String(armyList().length),
+            inline: true,
+          },
+          {
+            name: "Registered Servers",
+            value: String(SERVERS.length),
+            inline: true,
+          },
+          {
+            name: "News Reports",
+            value: String(newsCount),
+            inline: true,
+          }
         )
-        .setFooter({ text: "CP 24/7 World Map" });
+        .setTimestamp();
 
       return message.reply({ embeds: [embed] });
     }
 
-    // ARMIES
-    if (command === "armies") {
-      const embed = new EmbedBuilder()
-        .setColor(0x2ecc71)
-        .setTitle("Registered Armies")
-        .setDescription(
-          armies.length
-            ? armies.map(army => `**${army.name}** — ${army.points ?? 1000} points`).join("\n")
-            : "No armies are currently registered."
-        );
+    /* COMMANDS BELOW REQUIRE DATABASE */
 
-      return message.reply({ embeds: [embed] });
+    if (
+      [
+        "map", "armies", "top10", "lastmonth",
+        "army", "land", "points", "battle",
+        "tournament", "invasion", "news", "latestnews",
+      ].includes(command) &&
+      requireDatabase(message)
+    ) {
+      return;
     }
 
-    // TOP 10 ARMIES
-    if (command === "top10") {
-      const sorted = [...armies]
-        .sort((a, b) => (b.points ?? 1000) - (a.points ?? 1000))
-        .slice(0, 10);
+    /* WORLD MAP */
 
-      const embed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle("CP 24/7 — Top 10 Armies")
-        .setDescription(
-          sorted.length
-            ? sorted.map((army, index) =>
-                `**${index + 1}. ${army.name}** — ${army.points ?? 1000} points`
-              ).join("\n")
-            : "No armies are registered yet."
-        );
+    if (command === "map") {
+      const description = SERVERS.map(
+        name => `**${name}** — ${map[name] || "Freeland"}`
+      ).join("\n");
 
-      return message.reply({ embeds: [embed] });
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle("CP 24/7 World Map")
+            .setDescription(description.slice(0, 4000)),
+        ],
+      });
     }
 
-    // PREVIOUS MONTH'S SCORES
-    if (command === "lastmonth") {
-      const previousScores = armies
-        .filter(army => typeof army.lastMonthPoints === "number")
-        .sort((a, b) => b.lastMonthPoints - a.lastMonthPoints)
-        .slice(0, 10);
+    /* ARMY LISTS */
 
-      const embed = new EmbedBuilder()
-        .setColor(0x9b59b6)
-        .setTitle("Previous Month's Army Scores")
-        .setDescription(
-          previousScores.length
-            ? previousScores.map((army, index) =>
-                `**${index + 1}. ${army.name}** — ${army.lastMonthPoints} points`
-              ).join("\n")
-            : "No previous-month scores have been saved."
-        );
+    if (
+      command === "armies" ||
+      command === "top10" ||
+      command === "lastmonth"
+    ) {
+      let list = armyList();
+      let title = "Registered Armies";
 
-      return message.reply({ embeds: [embed] });
+      if (command === "top10") {
+        title = "CP 24/7 — Top 10 Armies";
+        list = list
+          .sort((a, b) => b.points - a.points)
+          .slice(0, 10);
+      } else if (command === "lastmonth") {
+        title = "Previous Month's Army Scores";
+        list = list
+          .filter(item =>
+            typeof item.lastMonthPoints === "number"
+          )
+          .sort(
+            (a, b) => b.lastMonthPoints - a.lastMonthPoints
+          )
+          .slice(0, 10);
+      } else {
+        list.sort((a, b) => b.points - a.points);
+      }
+
+      const description = list.length
+        ? list.map((item, index) => {
+            const score = command === "lastmonth"
+              ? item.lastMonthPoints
+              : item.points;
+
+            return `**${index + 1}. ${item.name}** — ${score} points`;
+          }).join("\n")
+        : "No armies are currently registered.";
+
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x2ecc71)
+            .setTitle(title)
+            .setDescription(description.slice(0, 4000)),
+        ],
+      });
     }
 
-    // REGISTER OR REMOVE AN ARMY
+    /* REGISTER / REMOVE ARMY */
+
     if (command === "army") {
       if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to manage registered armies.");
+        return message.reply(
+          "You need the staff role to manage armies."
+        );
       }
 
       const action = (args.shift() || "").toLowerCase();
       const name = args.join(" ").trim();
 
-      if (!["register", "remove"].includes(action)) {
+      if (!["register", "remove"].includes(action) || !name) {
         return message.reply(
-          "Usage: `!army register <army name>` or `!army remove <army name>`"
+          "Usage: `!army register <name>` or `!army remove <name>`"
         );
       }
 
-      if (!name) {
-        return message.reply("Please provide an army name.");
-      }
+      const existing = findArmy(name);
 
       if (action === "register") {
-        const existing = armies.find(
-          army => army.name.toLowerCase() === name.toLowerCase()
-        );
-
         if (existing) {
           return message.reply("That army is already registered.");
         }
 
-        armies.push({
-          name,
+        armies[name] = {
           points: 1000,
           lastMonthPoints: null,
+          hex: "#000000",
+          link: "",
+          leaders: "",
+          land: [],
           registeredBy: message.author.id,
-          registeredAt: new Date().toISOString()
-        });
+          registeredAt: new Date().toISOString(),
+        };
 
         await saveArmies();
-        await logAction(`Army registered: **${name}** by ${message.author.tag}`);
-
-        return message.reply(`Successfully registered **${name}** with 1000 points.`);
-      }
-
-      const index = armies.findIndex(
-        army => army.name.toLowerCase() === name.toLowerCase()
-      );
-
-      if (index === -1) {
-        return message.reply("I couldn't find an army with that name.");
-      }
-
-      const removed = armies.splice(index, 1)[0];
-
-      // Clear any map ownership assigned to the removed army.
-      for (const server of map) {
-        if (server.owner?.toLowerCase() === removed.name.toLowerCase()) {
-          server.owner = null;
-        }
-      }
-
-      await saveArmies();
-      await saveMap();
-      await logAction(`Army removed: **${removed.name}** by ${message.author.tag}`);
-
-      return message.reply(`Successfully removed **${removed.name}**.`);
-    }
-      
-    // ADD OR REMOVE SERVER OWNERSHIP
-    if (command === "land") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to manage the world map.");
-      }
-
-      const action = (args.shift() || "").toLowerCase();
-
-      if (action === "add") {
-        const armyName = args.pop();
-        const serverName = args.join(" ").trim();
-
-        if (!serverName || !armyName) {
-          return message.reply(
-            "Usage: `!land add <server name> <army name>`\n" +
-            "For names with spaces, use quotes or use a single-word army name."
-          );
-        }
-
-        const server = map.find(
-          item => item.name.toLowerCase() === serverName.toLowerCase()
-        );
-
-        const army = armies.find(
-          item => item.name.toLowerCase() === armyName.toLowerCase()
-        );
-
-        if (!server) {
-          return message.reply(
-            `Server not found. Available servers:\n${SERVERS.join(", ")}`
-          );
-        }
-
-        if (!army) {
-          return message.reply("That army is not registered.");
-        }
-
-        const previousOwner = server.owner || "Unclaimed";
-        server.owner = army.name;
-
-        await saveMap();
         await logAction(
-          `Map updated: **${server.name}** assigned to **${army.name}** by ${message.author.tag}. Previous owner: ${previousOwner}.`
+          `Army registered: **${name}** by ${message.author.tag}`
         );
 
         return message.reply(
-          `**${server.name}** is now owned by **${army.name}**.`
+          `Successfully registered **${name}** with 1000 points.`
+        );
+      }
+
+      if (!existing) {
+        return message.reply("I couldn't find that army.");
+      }
+
+      delete armies[existing];
+
+      for (const serverName of SERVERS) {
+        if (
+          String(map[serverName]).toLowerCase() ===
+          existing.toLowerCase()
+        ) {
+          map[serverName] = "Freeland";
+        }
+      }
+
+      await Promise.all([saveArmies(), saveMap()]);
+      await logAction(`Army removed: **${existing}**`);
+
+      return message.reply(
+        `Successfully removed **${existing}**.`
+      );
+    }
+
+    /* MAP OWNERSHIP */
+
+    if (command === "land") {
+      if (!isStaff(message.member)) {
+        return message.reply(
+          "You need the staff role to manage the world map."
+        );
+      }
+
+      const action = (args.shift() || "").toLowerCase();
+      const input = args.join(" ").trim();
+
+      if (action === "add") {
+        const parts = input.split("|");
+
+        if (parts.length !== 2) {
+          return message.reply(
+            "Usage: `!land add <server name> | <army name>`"
+          );
+        }
+
+        const serverName = findServer(parts[0]);
+        const armyName = findArmy(parts[1]);
+
+        if (!serverName) {
+          return message.reply(
+            `Server not found. Available servers: ${SERVERS.join(", ")}`
+          );
+        }
+
+        if (!armyName) {
+          return message.reply("That army is not registered.");
+        }
+
+        const previous = map[serverName] || "Freeland";
+        map[serverName] = armyName;
+
+        await saveMap();
+        await logAction(
+          `Map updated: ${serverName} assigned to ${armyName}. Previous owner: ${previous}.`
+        );
+
+        return message.reply(
+          `**${serverName}** is now owned by **${armyName}**.`
         );
       }
 
       if (action === "remove") {
-        const serverName = args.join(" ").trim();
+        const serverName = findServer(input);
 
         if (!serverName) {
-          return message.reply("Usage: `!land remove <server name>`");
+          return message.reply(
+            "Server not found. Check `!map` for the server list."
+          );
         }
 
-        const server = map.find(
-          item => item.name.toLowerCase() === serverName.toLowerCase()
-        );
-
-        if (!server) {
-          return message.reply("I couldn't find that server on the map.");
-        }
-
-        const previousOwner = server.owner || "Unclaimed";
-        server.owner = null;
-
+        map[serverName] = "Freeland";
         await saveMap();
-        await logAction(
-          `Map updated: **${server.name}** ownership removed by ${message.author.tag}. Previous owner: ${previousOwner}.`
-        );
 
         return message.reply(
-          `**${server.name}** is now unclaimed. Previous owner: **${previousOwner}**.`
+          `**${serverName}** is now unclaimed.`
         );
       }
 
       return message.reply(
-        "Usage:\n`!land add <server name> <army name>`\n`!land remove <server name>`"
+        "Usage: `!land add <server> | <army>` or `!land remove <server>`"
       );
     }
 
-    // AWARD OR REMOVE POINTS
-    if (command === "points") {
+    /* POINTS AND RESULTS */
+
+    if (
+      ["points", "battle", "tournament", "invasion"].includes(command)
+    ) {
       if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to change army points.");
-      }
-
-      const action = (args.shift() || "").toLowerCase();
-      const amount = Number(args.shift());
-      const armyName = args.join(" ").trim();
-
-      if (!["add", "remove", "set"].includes(action)) {
         return message.reply(
-          "Usage: `!points <add|remove|set> <amount> <army name>`"
+          "You need the staff role to record results."
         );
       }
 
-      if (!Number.isFinite(amount) || amount < 0 || !armyName) {
-        return message.reply(
-          "Please provide a valid non-negative amount and an army name."
+      let targetName;
+      let change;
+
+      if (command === "points") {
+        const action = (args.shift() || "").toLowerCase();
+        const amount = Number(args.shift());
+        targetName = findArmy(args.join(" "));
+
+        if (
+          !["add", "remove", "set"].includes(action) ||
+          !Number.isFinite(amount) ||
+          amount < 0 ||
+          !targetName
+        ) {
+          return message.reply(
+            "Usage: `!points <add|remove|set> <amount> <army name>`"
+          );
+        }
+
+        const oldPoints = Number(
+          armies[targetName].points ?? 1000
         );
+
+        const newPoints =
+          action === "add" ? oldPoints + amount :
+          action === "remove" ? oldPoints - amount :
+          amount;
+
+        armies[targetName].points = newPoints;
+        change = newPoints - oldPoints;
+      } else {
+        const result = (args.shift() || "").toLowerCase();
+        targetName = findArmy(args.join(" "));
+
+        const changes =
+          command === "battle"
+            ? { win: 10, loss: -5, draw: 3, tie: 3 }
+            : command === "tournament"
+              ? {
+                  participate: 10,
+                  win: 30,
+                  runnerup: 15,
+                  "runner-up": 15,
+                }
+              : {
+                  success: 15,
+                  defend: 10,
+                  defense: 10,
+                };
+
+        if (!(result in changes) || !targetName) {
+          return message.reply(
+            `Invalid result or army. Check \`!help\` for usage.`
+          );
+        }
+
+        change = changes[result];
+
+        armies[targetName].points =
+          Number(armies[targetName].points ?? 1000) + change;
       }
-
-      const army = armies.find(
-        item => item.name.toLowerCase() === armyName.toLowerCase()
-      );
-
-      if (!army) {
-        return message.reply("That army is not registered.");
-      }
-
-      const oldPoints = Number(army.points ?? 1000);
-
-      if (action === "add") army.points = oldPoints + amount;
-      if (action === "remove") army.points = oldPoints - amount;
-      if (action === "set") army.points = amount;
 
       await saveArmies();
       await logAction(
-        `Points changed for **${army.name}**: ${oldPoints} → ${army.points}. Action: ${action}, amount: ${amount}. Staff: ${message.author.tag}.`
+        `${command}: ${targetName}, ${change >= 0 ? "+" : ""}${change} points. Staff: ${message.author.tag}`
       );
 
       return message.reply(
-        `**${army.name}** now has **${army.points} points**.`
+        `**${targetName}** now has **${armies[targetName].points} points** (${change >= 0 ? "+" : ""}${change}).`
       );
     }
 
-    // RECORD BATTLE RESULTS
-    if (command === "battle") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to record battle results.");
-      }
+    /* PROMOTE / DEMOTE */
 
-      const result = (args.shift() || "").toLowerCase();
-      const armyName = args.join(" ").trim();
-
-      const pointChanges = {
-        win: 10,
-        loss: -5,
-        draw: 3,
-        tie: 3
-      };
-
-      if (!(result in pointChanges) || !armyName) {
-        return message.reply(
-          "Usage: `!battle <win|loss|draw> <army name>`\n" +
-          "Win: +10 points, loss: -5 points, draw: +3 points."
-        );
-      }
-
-      const army = armies.find(
-        item => item.name.toLowerCase() === armyName.toLowerCase()
-      );
-
-      if (!army) {
-        return message.reply("That army is not registered.");
-      }
-
-      const change = pointChanges[result];
-      army.points = Number(army.points ?? 1000) + change;
-
-      await saveArmies();
-      await logAction(
-        `Battle result recorded for **${army.name}**: ${result}. Points change: ${change > 0 ? "+" : ""}${change}. Staff: ${message.author.tag}.`
-      );
-
-      return message.reply(
-        `Battle recorded for **${army.name}**. ${change > 0 ? "+" : ""}${change} points. New total: **${army.points}**.`
-      );
-    }
-
-    // RECORD TOURNAMENT RESULTS
-    if (command === "tournament") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to record tournament results.");
-      }
-
-      const result = (args.shift() || "").toLowerCase();
-      const armyName = args.join(" ").trim();
-
-      const pointChanges = {
-        participate: 10,
-        win: 30,
-        runnerup: 15,
-        "runner-up": 15
-      };
-
-      if (!(result in pointChanges) || !armyName) {
-        return message.reply(
-          "Usage: `!tournament <participate|win|runnerup> <army name>`\n" +
-          "Participation: +10, winner: +30, runner-up: +15."
-        );
-      }
-
-      const army = armies.find(
-        item => item.name.toLowerCase() === armyName.toLowerCase()
-      );
-
-      if (!army) {
-        return message.reply("That army is not registered.");
-      }
-
-      const change = pointChanges[result];
-      army.points = Number(army.points ?? 1000) + change;
-
-      await saveArmies();
-      await logAction(
-        `Tournament result recorded for **${army.name}**: ${result}. Points change: +${change}. Staff: ${message.author.tag}.`
-      );
-
-      return message.reply(
-        `Tournament result recorded for **${army.name}**: +${change} points. New total: **${army.points}**.`
-      );
-    }
-
-    // INVASION OR DEFENSE POINTS
-    if (command === "invasion") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to record invasions.");
-      }
-
-      const result = (args.shift() || "").toLowerCase();
-      const armyName = args.join(" ").trim();
-
-      const pointChanges = {
-        success: 15,
-        defend: 10,
-        defense: 10
-      };
-
-      if (!(result in pointChanges) || !armyName) {
-        return message.reply(
-          "Usage: `!invasion <success|defend> <army name>`\n" +
-          "Successful invasion: +15 points, successful defense: +10 points."
-        );
-      }
-
-      const army = armies.find(
-        item => item.name.toLowerCase() === armyName.toLowerCase()
-      );
-
-      if (!army) {
-        return message.reply("That army is not registered.");
-      }
-
-      const change = pointChanges[result];
-      army.points = Number(army.points ?? 1000) + change;
-
-      await saveArmies();
-      await logAction(
-        `Invasion/defense recorded for **${army.name}**: ${result}. Points change: +${change}. Staff: ${message.author.tag}.`
-      );
-
-      return message.reply(
-        `Recorded **${result}** for **${army.name}**: +${change} points. New total: **${army.points}**.`
-      );
-    }
-
-    // PROMOTE A MEMBER TO STAFF
-    if (command === "promote") {
+    if (command === "promote" || command === "demote") {
       if (!isOfficer(message.member)) {
-        return message.reply("Only Head Officers can promote staff.");
+        return message.reply(
+          "Only Head Officers can promote or demote staff."
+        );
       }
 
       const target = message.mentions.members.first();
 
       if (!target) {
-        return message.reply("Usage: `!promote @user`");
+        return message.reply(`Usage: \`!${command} @user\``);
+      }
+
+      if (command === "demote" && target.id === message.author.id) {
+        return message.reply("You cannot demote yourself.");
       }
 
       const role = message.guild.roles.cache.get(STAFF_ROLE_ID);
 
       if (!role) {
-        return message.reply("The configured staff role could not be found.");
+        return message.reply(
+          "The configured staff role could not be found."
+        );
       }
 
-      if (target.roles.cache.has(role.id)) {
-        return message.reply(`${target.user.tag} already has the staff role.`);
+      if (command === "promote") {
+        if (target.roles.cache.has(role.id)) {
+          return message.reply("That member already has the staff role.");
+        }
+
+        await target.roles.add(role);
+      } else {
+        if (!target.roles.cache.has(role.id)) {
+          return message.reply("That member does not have the staff role.");
+        }
+
+        await target.roles.remove(role);
       }
 
-      await target.roles.add(role);
       await logAction(
-        `${target.user.tag} was promoted to staff by ${message.author.tag}.`
+        `${target.user.tag} ${command}d by ${message.author.tag}.`
       );
 
-      return message.reply(`${target} has been promoted to staff.`);
+      return message.reply(
+        `${target} has been ${command === "promote" ? "promoted to" : "removed from"} staff.`
+      );
     }
 
-    // DEMOTE A MEMBER FROM STAFF
-    if (command === "demote") {
-      if (!isOfficer(message.member)) {
-        return message.reply("Only Head Officers can demote staff.");
-      }
+    /* NEWS PUBLISHING */
 
-      const target = message.mentions.members.first();
-
-      if (!target) {
-        return message.reply("Usage: `!demote @user`");
-      }
-
-      const role = message.guild.roles.cache.get(STAFF_ROLE_ID);
-
-      if (!role) {
-        return message.reply("The configured staff role could not be found.");
-      }
-
-      if (!target.roles.cache.has(role.id)) {
-        return message.reply(`${target.user.tag} does not have the staff role.`);
-      }
-
-      if (target.id === message.author.id) {
-        return message.reply("You cannot demote yourself using this command.");
-      }
-
-      await target.roles.remove(role);
-      await logAction(
-        `${target.user.tag} was demoted from staff by ${message.author.tag}.`
-      );
-
-      return message.reply(`${target} has been demoted from staff.`);
-          }
-      
-    // PUBLISH A NEWS REPORT
     if (command === "news") {
       if (!isEditor(message.member)) {
-        return message.reply("You need the Editor role to publish news reports.");
+        return message.reply(
+          "You need the Editor role to publish news."
+        );
       }
 
-      const input = args.join(" ").trim();
+      const input = args.join(" ");
       const separator = input.indexOf("|");
 
-      if (separator === -1) {
+      if (separator < 1) {
         return message.reply(
-          "Usage: `!news <headline> | <report>`\n" +
-          "Example: `!news Server Update | A new update is available.`"
+          "Usage: `!news <headline> | <report>`"
         );
       }
 
       const headline = input.slice(0, separator).trim();
-      const report = input.slice(separator + 1).trim();
+      const article = input.slice(separator + 1).trim();
 
-      if (!headline || !report) {
-        return message.reply("Please provide both a headline and a report.");
+      if (!headline || !article) {
+        return message.reply(
+          "Please provide both a headline and report."
+        );
       }
 
-      const newsItem = {
+      const publishedAt = new Date();
+
+      await newsCollection.insertOne({
         headline,
-        report,
+        article,
+        report: article,
         author: message.author.tag,
         authorId: message.author.id,
-        createdAt: new Date().toISOString()
-      };
-
-      news.unshift(newsItem);
-
-      // Keep the newest 100 reports in memory.
-      if (news.length > 100) {
-        news.length = 100;
-      }
-
-      await saveNews();
-
-      const embed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle(headline.slice(0, 256))
-        .setDescription(report.slice(0, 4000))
-        .addFields({
-          name: "Reported by",
-          value: message.author.tag.slice(0, 1024)
-        })
-        .setTimestamp(new Date(newsItem.createdAt))
-        .setFooter({ text: "CP 24/7 News" });
-
-      await message.reply({
-        content: "News report published:",
-        embeds: [embed]
+        link: "",
+        thumbnail: "",
+        publishedAt,
+        createdAt: publishedAt,
       });
 
       await logAction(
-        `News report published by ${message.author.tag}: **${headline}**`
+        `News published by ${message.author.tag}: ${headline}`
       );
 
-      return;
+      return message.reply({
+        content: "News report published:",
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle(headline.slice(0, 256))
+            .setDescription(article.slice(0, 4000))
+            .addFields({
+              name: "Reported by",
+              value: message.author.tag.slice(0, 1024),
+            })
+            .setTimestamp(publishedAt)
+            .setFooter({ text: "CP 24/7 News" }),
+        ],
+      });
     }
 
-    // VIEW RECENT NEWS
+    /* VIEW NEWS */
+
     if (command === "latestnews") {
-      if (!news.length) {
+      const posts = await newsCollection
+        .find({})
+        .sort({ publishedAt: -1, createdAt: -1 })
+        .limit(10)
+        .toArray();
+
+      if (!posts.length) {
         return message.reply("There are no news reports yet.");
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle("Latest CP 24/7 News")
-        .setDescription(
-          news.slice(0, 10).map((item, index) => {
-            const date = item.createdAt
-              ? new Date(item.createdAt).toLocaleDateString()
-              : "Unknown date";
+      const description = posts.map((post, index) => {
+        const date = post.publishedAt || post.createdAt;
+        const dateText = date
+          ? new Date(date).toLocaleDateString()
+          : "Unknown date";
 
-            return `**${index + 1}. ${item.headline}**\n${item.report}\n*${date}*`;
-          }).join("\n\n").slice(0, 4000)
+        return (
+          `**${index + 1}. ${post.headline || "Untitled"}**\n` +
+          `${post.article || post.report || ""}\n` +
+          `*${dateText}*`
         );
+      }).join("\n\n").slice(0, 4000);
 
-      return message.reply({ embeds: [embed] });
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle("Latest CP 24/7 News")
+            .setDescription(description),
+        ],
+      });
     }
 
-    // WARN A MEMBER
-    if (command === "warn") {
+    /* WARN / KICK / BAN */
+
+    if (["warn", "kick", "ban"].includes(command)) {
       if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to warn members.");
+        return message.reply(
+          "You need the staff role to moderate members."
+        );
       }
 
       const target = message.mentions.members.first();
-      const reason = args.slice(1).join(" ").trim() || "No reason provided.";
+      const reason = args.slice(1).join(" ").trim() ||
+        "No reason provided.";
 
       if (!target) {
-        return message.reply("Usage: `!warn @user <reason>`");
-      }
-
-      if (target.user.bot) {
-        return message.reply("You cannot warn a bot.");
-      }
-
-      try {
-        await target.send(
-          `You have received a warning in **${message.guild.name}**.\nReason: ${reason}`
+        return message.reply(
+          `Usage: \`!${command} @user <reason>\``
         );
-      } catch {
-        // Continue if the member's DMs are closed.
+      }
+
+      if (
+        target.id === message.author.id ||
+        target.id === message.guild.ownerId ||
+        target.user.bot
+      ) {
+        return message.reply(
+          "That action cannot be used on this member."
+        );
+      }
+
+      if (command === "warn") {
+        try {
+          await target.send(
+            `You have received a warning in **${message.guild.name}**.\nReason: ${reason}`
+          );
+        } catch (_) {
+          // The member may have direct messages disabled.
+        }
+
+        await logAction(
+          `Member warned: ${target.user.tag}. Reason: ${reason}. Staff: ${message.author.tag}.`
+        );
+
+        return message.reply(
+          `${target} has been warned. Reason: ${reason}`
+        );
+      }
+
+      if (command === "kick") {
+        if (!target.kickable) {
+          return message.reply(
+            "I cannot kick that member. Check my permissions and role hierarchy."
+          );
+        }
+
+        await target.kick(reason);
+      } else {
+        if (!target.bannable) {
+          return message.reply(
+            "I cannot ban that member. Check my permissions and role hierarchy."
+          );
+        }
+
+        await target.ban({ reason });
       }
 
       await logAction(
-        `Member warned: ${target.user.tag}. Reason: ${reason}. Staff: ${message.author.tag}.`
+        `${command.toUpperCase()}: ${target.user.tag}. Reason: ${reason}. Staff: ${message.author.tag}.`
       );
 
       return message.reply(
-        `${target} has been warned. Reason: ${reason}`
+        `${target.user.tag} has been ${command}ed.`
       );
     }
 
-    // KICK A MEMBER
-    if (command === "kick") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to kick members.");
-      }
+    /* UNKNOWN COMMAND */
 
-      const target = message.mentions.members.first();
-      const reason = args.slice(1).join(" ").trim() || "No reason provided.";
-
-      if (!target) {
-        return message.reply("Usage: `!kick @user <reason>`");
-      }
-
-      if (
-        target.id === message.author.id ||
-        target.id === message.guild.ownerId ||
-        !target.kickable
-      ) {
-        return message.reply(
-          "That member cannot be kicked. Check role hierarchy and permissions."
-        );
-      }
-
-      await target.kick(reason);
-
-      await logAction(
-        `Member kicked: ${target.user.tag}. Reason: ${reason}. Staff: ${message.author.tag}.`
-      );
-
-      return message.reply(`${target.user.tag} has been kicked.`);
-    }
-
-    // BAN A MEMBER
-    if (command === "ban") {
-      if (!isStaff(message.member)) {
-        return message.reply("You need the staff role to ban members.");
-      }
-
-      const target = message.mentions.members.first();
-      const reason = args.slice(1).join(" ").trim() || "No reason provided.";
-
-      if (!target) {
-        return message.reply("Usage: `!ban @user <reason>`");
-      }
-
-      if (
-        target.id === message.author.id ||
-        target.id === message.guild.ownerId ||
-        !target.bannable
-      ) {
-        return message.reply(
-          "That member cannot be banned. Check role hierarchy and permissions."
-        );
-      }
-
-      await target.ban({ reason });
-
-      await logAction(
-        `Member banned: ${target.user.tag}. Reason: ${reason}. Staff: ${message.author.tag}.`
-      );
-
-      return message.reply(`${target.user.tag} has been banned.`);
-    }
-
-    // UNKNOWN COMMAND
     return message.reply(
-      `Unknown command: \`${command}\`. Use \`${PREFIX}help\` to see available commands.`
+      `Unknown command: \`${command}\`. Use \`${PREFIX}help\`.`
     );
   } catch (error) {
-    console.error("Command error:", error);
+    console.error(
+      `Command error [${command}] by ${message.author.tag}:`,
+      error
+    );
 
     try {
       await message.reply(
-        "Something went wrong while running that command. Check the bot logs."
+        "That command failed. The exact error has been recorded in the Render logs."
       );
     } catch (replyError) {
-      console.error("Could not send error reply:", replyError);
+      console.error("Unable to send error reply:", replyError);
     }
   }
 });
 
+/* =====================================
+   START SERVICES
+===================================== */
 
-/* =========================
-   START SERVER AND DATABASE
-========================= */
-
-const PORT = process.env.PORT || 3000;
-
+// Start HTTP immediately so Render health checks can reach it.
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`HTTP server listening on port ${PORT}`);
 });
 
-// IMPORTANT: Actually start the MongoDB connection.
-connectDatabase()
-  .then(() => {
-    console.log("MongoDB startup completed successfully.");
-  })
-  .catch(error => {
-    console.error("MongoDB startup failed:", error);
-  });
+// Connect the database. API and database-dependent commands
+// report that the database is starting until loading finishes.
+connectDatabase().catch(error => {
+  databaseReady = false;
+  console.error("MongoDB startup failed:", error);
+});
 
-
-if (!process.env.DISCORD_TOKEN) {
-  console.error("ERROR: DISCORD_TOKEN is missing from environment variables.");
-} else {
-  client.login(process.env.DISCORD_TOKEN).catch(error => {
-    console.error("Discord login failed:", error);
-  });
-}
+// Connect Discord independently of MongoDB startup.
+client.login(process.env.DISCORD_TOKEN).catch(error => {
+  console.error("Discord login failed:", error);
+});
