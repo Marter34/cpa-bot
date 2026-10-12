@@ -1270,12 +1270,26 @@ client.on("messageCreate", async message => {
   }
 });
 
-// START THE WEB SERVER AND DISCORD BOT
+
+/* =========================
+   START SERVER AND DATABASE
+========================= */
+
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`HTTP server listening on port ${PORT}`);
 });
+
+// IMPORTANT: Actually start the MongoDB connection.
+connectDatabase()
+  .then(() => {
+    console.log("MongoDB startup completed successfully.");
+  })
+  .catch(error => {
+    console.error("MongoDB startup failed:", error);
+  });
+
 
 if (!process.env.DISCORD_TOKEN) {
   console.error("ERROR: DISCORD_TOKEN is missing from environment variables.");
