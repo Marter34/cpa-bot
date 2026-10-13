@@ -673,57 +673,6 @@ app.get('/api/map', async (_req, res) => {
   return res.json({
     success: true,
     servers: SERVERS.map(name => ({
-      name,
-      owner: map[name] || 'Freeland'
-    })),
-    map,
-    invasions
-  });
-});
-
-
-  res.json({
-    success: true,
-    armies: armyEntries().map(([name, data]) => ({
-      name,
-      points: data.points || 0,
-      land: data.land || []
-    }))
-  });
-
-app.get('/api/news', async (_req, res) => {
-  if (!databaseReady) {
-    return res.status(503).json({
-      success: false,
-      error: 'Database is still starting'
-    });
-  }
-
-  try {
-    const news = await newsCollection
-      .find({})
-      .sort({ createdAt: -1 })
-      .limit(25)
-      .toArray();
-
-    res.json({
-      success: true,
-      news
-    });
-  } catch (error) {
-    console.error('News API failed:', error);
-
-    res.status(500).json({
-      success: false,
-      error: 'Could not load news'
-    });
-  }
-});
-
-app.listen(PORT, () => {
-  console.log(`HTTP server listening on port ${PORT}`);
-});
-
 /* =========================
    MONTHLY SCORE RESET
    ========================= */
