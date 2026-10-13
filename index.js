@@ -1,3 +1,4 @@
+
 require('dotenv').config();
 
 const {
@@ -14,24 +15,31 @@ const {
 const express = require('express');
 const { MongoClient } = require('mongodb');
 
+/* =========================
+   CONFIGURATION
+========================= */
+
 const PREFIX = '!';
-const HEAD_OFFICER_ROLE_ID =
-  process.env.HEAD_OFFICER_ROLE_ID || '1554986440302133268';
-const STAFF_ROLE_ID =
-  process.env.STAFF_ROLE_ID || '1554986440302133268';
-const EDITOR_ROLE_ID =
-  process.env.EDITOR_ROLE_ID || '1554994344560164865';
-const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || '';
-const INVITE_LINK = 'https://discord.gg/dy26j5aqvA';
 const PORT = Number(process.env.PORT || 3000);
 
-const MAINTENANCE_NOTICE = [
-  '🔧 **Bot Maintenance Notice**',
-  'Hello! The bot is currently undergoing maintenance. Some commands and features may be temporarily unavailable while we work on fixing issues and improving performance.',
-  'Please be patient while we work on getting everything back up and running. We apologize for any inconvenience!',
-  'Thank you for your patience and understanding!',
-  '🤖 *Club Penguin 24/7 Bot*'
-].join('\n\n');
+const HEAD_OFFICER_ROLE_ID =
+  process.env.HEAD_OFFICER_ROLE_ID || '1554986440302133268';
+
+const STAFF_ROLE_ID =
+  process.env.STAFF_ROLE_ID || '1554986440302133268';
+
+const EDITOR_ROLE_ID =
+  process.env.EDITOR_ROLE_ID || '1554994344560164865';
+
+const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || '';
+const INVITE_LINK = 'https://discord.gg/dy26j5aqvA';
+
+const MAINTENANCE_MODE =
+  process.env.MAINTENANCE_MODE !== 'false';
+
+/* =========================
+   CLUB PENGUIN SERVERS
+========================= */
 
 const SERVERS = [
   'Frosty Falls',
@@ -61,21 +69,28 @@ const SERVERS = [
   'Polar Point'
 ];
 
+/* =========================
+   DISCORD CLIENT
+========================= */
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.DirectMessages
   ],
   partials: [Partials.Channel]
 });
 
+/* =========================
+   EXPRESS WEB SERVER
+========================= */
+
 const app = express();
 
 app.disable('x-powered-by');
-
-// Allow the GitHub Pages website to access the API.
 
 app.use((req, res, next) => {
   const allowedOrigins = [
@@ -105,20 +120,42 @@ app.use((req, res, next) => {
   next();
 });
 
-
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/', (_req, res) => {
   res.json({
     success: true,
-    service: 'Club Penguin 24/7 Bot API'
+    service: 'Club Penguin 24/7 Bot API',
+    status: 'online'
   });
 });
 
-let mongoClient;
-let db;
-let stateCollection;
-let newsCollection;
+/* =========================
+   MONGODB CONNECTION
+========================= */
+
+if (!process.env.MONGODB_URI) {
+  console.error(
+    'ERROR: MONGODB_URI is missing from Render environment variables.'
+  );
+  process.exit(1);
+}
+
+const mongoClient = new MongoClient(
+  process.env.MONGODB_URI,
+  {
+    serverSelectionTimeoutMS: 15000
+  }
+);
+
+let database = null;
+let stateCollection = null;
+let newsCollection = null;
+let databaseReady = false;
+
+/* =========================
+   INITIAL DATA
+========================= */
 
 let map = Object.fromEntries(
   SERVERS.map(server => [server, 'Freeland'])
@@ -127,16 +164,161 @@ let map = Object.fromEntries(
 let armies = {
   _system: {
     month: new Date().toISOString().slice(0, 7),
-    history: []
+    history: {}
   }
 };
 
-let maintenanceMode = false;
-let databaseReady = false;
+let maintenanceMode = MAINTENANCE_MODE;
 
 /* =========================
-   PERMISSIONS
-   ========================= */
+   MAINTENANCE ANNOUNCEMENT
+========================= */
+
+const MAINTENANCE_ANNOUNCEMENT = [
+  '**Club Penguin 24/7 — Temporary Leave of Absence**',
+  'Club Penguin 24/7 is temporarily on leave while leadership issues are addressed.',
+  'Operations may be paused until further notice. This is a temporary leave, not a permanent closure.',
+  'Questions or concerns? Contact contact.cp247@proton.me',
+  'Thank you for your patience.',
+  '— Club Penguin 24/7 Leadership'
+].join('\n\n');
+
+/* =========================
+   SECTION 1 COMPLETE
+   More functions and routes
+   will be added in Sections 2–5.
+========================= */
+
+
+/* =========================
+   SECTION 2 — DATABASE & HELPERS
+========================= */
+
+function monthKey() {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function normalizeArmy(army) {
+  return {
+    points: Number(army?.points ?? 1000),
+    land: Array.isArray(army?.land) ? army.land : [],
+    color: typeof army?.color === 'string' ? army.color : '#3498db',
+    link: typeof army?.link === 'string' ? army.link : '',
+    leaders: Array.isArray(army?.leaders) ? army.leaders : []
+  };
+}
+
+function normalizeArmies(saved) {
+  const result = {
+    _system: {
+      month: saved?._system?.month || monthKey(),
+      history: saved?._system?.history || {}
+    }
+  };
+
+  if (saved && typeof saved === 'object') {
+    for (const [name, data] of Object.entries(saved)) {
+      if (name === '_system') continue;
+      result[name] = normalizeArmy(data);
+    }
+  }
+
+  return result;
+}
+
+async function saveMap() {
+  if (!stateCollection) return;
+
+  await stateCollection.updateOne(
+    { _id: 'main' },
+    { $set: { map } },
+    { upsert: true }
+  );
+}
+
+async function saveArmies() {
+  if (!stateCollection) return;
+
+  await stateCollection.updateOne(
+    { _id: 'main' },
+    { $set: { armies } },
+    { upsert: true }
+  );
+}
+
+async function saveNewsItem(item) {
+  if (!newsCollection) {
+    throw new Error('News database is not ready.');
+  }
+
+  await newsCollection.insertOne({
+    ...item,
+    createdAt: new Date()
+  });
+}
+
+async function loadDatabaseData() {
+  const saved = await stateCollection.findOne({ _id: 'main' });
+
+  if (saved?.map && typeof saved.map === 'object') {
+    map = { ...map, ...saved.map };
+  }
+
+  // Make sure every configured server has an owner.
+  for (const server of SERVERS) {
+    if (typeof map[server] !== 'string') {
+      map[server] = 'Freeland';
+    }
+  }
+
+  if (saved?.armies && typeof saved.armies === 'object') {
+    armies = normalizeArmies(saved.armies);
+  } else {
+    armies = normalizeArmies(armies);
+  }
+
+  // Keep saved server ownership and army land lists consistent.
+  for (const [armyName, army] of Object.entries(armies)) {
+    if (armyName === '_system') continue;
+
+    army.land = SERVERS.filter(
+      server => map[server].toLowerCase() === armyName.toLowerCase()
+    );
+  }
+
+  await saveMap();
+  await saveArmies();
+
+  databaseReady = true;
+  console.log('MongoDB data loaded: map and armies.');
+}
+
+function findServer(name) {
+  if (!name) return null;
+
+  return SERVERS.find(
+    server => server.toLowerCase() === name.trim().toLowerCase()
+  ) || null;
+}
+
+function findArmy(name) {
+  if (!name) return null;
+
+  return Object.keys(armies).find(
+    armyName =>
+      armyName !== '_system' &&
+      armyName.toLowerCase() === name.trim().toLowerCase()
+  ) || null;
+}
+
+function armyEntries() {
+  return Object.entries(armies)
+    .filter(([name, data]) =>
+      name !== '_system' &&
+      data &&
+      typeof data === 'object'
+    );
+}
 
 function isHeadOfficer(member) {
   return Boolean(
@@ -154,1067 +336,1112 @@ function isStaff(member) {
 function isEditor(member) {
   return Boolean(
     member?.roles?.cache?.has(EDITOR_ROLE_ID) ||
-    isStaff(member)
+    isHeadOfficer(member)
   );
 }
 
-/* =========================
-   HELPERS
-   ========================= */
-
-function findServer(name) {
-  if (!name) return null;
-
-  return SERVERS.find(
-    server => server.toLowerCase() === name.trim().toLowerCase()
-  ) || null;
-}
-
-function findArmy(name) {
-  if (!name) return null;
-
-  return Object.keys(armies).find(
-    army =>
-      army !== '_system' &&
-      army.toLowerCase() === name.trim().toLowerCase()
-  ) || null;
-}
-
-function armyEntries() {
-  return Object.entries(armies).filter(
-    ([name, data]) =>
-      name !== '_system' &&
-      data &&
-      typeof data === 'object'
-  );
-}
-
-function splitPipe(args) {
-  return args.join(' ').split('|').map(value => value.trim());
-}
-
-function monthKey() {
-  return new Date().toISOString().slice(0, 7);
-}
-
-/* =========================
-   DATABASE
-   ========================= */
-
-async function saveState(id, data) {
-  if (!databaseReady || !stateCollection) {
-    throw new Error('Database is not ready');
+function canUseBot(member) {
+  // During maintenance, only Head Officers can use commands.
+  if (maintenanceMode) {
+    return isHeadOfficer(member);
   }
 
-  await stateCollection.updateOne(
-    { _id: id },
-    {
-      $set: {
-        data,
-        updatedAt: new Date()
-      }
-    },
-    { upsert: true }
-  );
+  return true;
 }
 
-async function saveMap() {
-  await saveState('map', map);
-}
-
-async function saveArmies() {
-  await saveState('armies', armies);
-}
-
-async function connectDatabase() {
-  if (!process.env.MONGODB_URI) {
-    throw new Error(
-      'MONGODB_URI is missing in Render environment variables'
-    );
-  }
-
-  mongoClient = new MongoClient(
-    process.env.MONGODB_URI,
-    { serverSelectionTimeoutMS: 15000 }
-  );
-
-  await mongoClient.connect();
-
-  db = mongoClient.db(process.env.MONGODB_DB || undefined);
-
-  stateCollection = db.collection('botState');
-  newsCollection = db.collection('news');
-
-  // Load saved map.
-  const savedMap = await stateCollection.findOne({
-    _id: 'map'
-  });
-
-  if (savedMap?.data && typeof savedMap.data === 'object') {
-    map = { ...map, ...savedMap.data };
-  }
-
-  for (const server of SERVERS) {
-    if (!map[server]) map[server] = 'Freeland';
-  }
-
-  // Load saved armies.
-  const savedArmies = await stateCollection.findOne({
-    _id: 'armies'
-  });
-
-  if (savedArmies?.data && typeof savedArmies.data === 'object') {
-    const incoming = savedArmies.data;
-
-    if (Array.isArray(incoming)) {
-      armies = {
-        _system: {
-          month: monthKey(),
-          history: []
-        }
-      };
-
-      for (const item of incoming) {
-        if (item?.name) {
-          armies[item.name] = {
-            points: Number(item.points) || 1000,
-            land: []
-          };
-        }
-      }
-    } else {
-      armies = incoming;
-    }
-  }
-
-  if (!armies._system) {
-    armies._system = {
-      month: monthKey(),
-      history: []
-    };
-  }
-
-  if (!Array.isArray(armies._system.history)) {
-    armies._system.history = [];
-  }
-
-  for (const [, data] of armyEntries()) {
-    if (typeof data.points !== 'number') {
-      data.points = 1000;
-    }
-
-    if (!Array.isArray(data.land)) {
-      data.land = [];
-    }
-  }
-
-  // Load saved maintenance mode.
-  const savedMaintenance = await stateCollection.findOne({
-    _id: 'maintenance'
-  });
-
-  maintenanceMode = savedMaintenance?.data?.enabled === true;
-
-  databaseReady = true;
-
-  await saveMap();
-  await saveArmies();
-
-  console.log(
-    `MongoDB connected. Maintenance mode: ${
-      maintenanceMode ? 'ON' : 'OFF'
-    }`
-  );
-}
-
-/* =========================
-   LOGGING
-   ========================= */
-
-async function logAction(guild, title, description) {
-  if (!LOG_CHANNEL_ID || !guild) return;
-
+async function logAction(guild, message) {
   try {
+    if (!guild || !LOG_CHANNEL_ID) return;
+
     const channel = await guild.channels
       .fetch(LOG_CHANNEL_ID)
       .catch(() => null);
 
-    if (channel?.isTextBased()) {
-      const embed = new EmbedBuilder()
-        .setTitle(title)
-        .setDescription(String(description).slice(0, 4000))
-        .setColor(0x5865F2)
-        .setTimestamp();
+    if (!channel || !channel.isTextBased()) return;
 
-      await channel.send({ embeds: [embed] });
-    }
+    await channel.send({
+      embeds: [
+        new EmbedBuilder()
+          .setColor('#3498db')
+          .setDescription(String(message).slice(0, 4000))
+          .setTimestamp()
+      ]
+    });
   } catch (error) {
-    console.error('Logging failed:', error.message);
+    console.error('Logging error:', error.message);
   }
 }
 
+function formatArmyList() {
+  const entries = armyEntries();
+
+  if (!entries.length) {
+    return 'No armies are registered yet.';
+  }
+
+  return entries
+    .sort((a, b) => b[1].points - a[1].points)
+    .map(([name, army], index) =>
+      `**${index + 1}. ${name}** — ${army.points} points | ${army.land.length} servers`
+    )
+    .join('\n');
+}
+
+function formatServerMap() {
+  return SERVERS.map(server => {
+    const owner = map[server] || 'Freeland';
+    return `**${server}** — ${owner}`;
+  }).join('\n');
+}
 
 /* =========================
-   WEBSITE STAFF AUTH
-   ========================= */
+   SECTION 2 COMPLETE
+========================= */
 
 
-async function verifyWebsiteManager(req, res) {
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+/* =========================
+   SECTION 3 — WEBSITE API
+========================= */
 
-  if (!supabaseUrl || !secretKey) {
-    res.status(503).json({
-      success: false,
-      error: 'Website authentication is not configured on the server.'
-    });
-    return null;
+const SUPABASE_URL = (
+  process.env.SUPABASE_URL || ''
+).replace(/\/+$/, '');
+
+const SUPABASE_SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+function supabaseReady() {
+  return Boolean(
+    SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+  );
+}
+
+async function supabaseRequest(path, options = {}) {
+  if (!supabaseReady()) {
+    throw new Error('Supabase environment variables are missing.');
+  }
+
+  const response = await fetch(
+    `${SUPABASE_URL}${path}`,
+    {
+      ...options,
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization:
+          `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      }
+    }
+  );
+
+  const body = await response.text();
+
+  if (!response.ok) {
+    throw new Error(
+      `Supabase returned ${response.status}: ${body.slice(0, 300)}`
+    );
+  }
+
+  return body ? JSON.parse(body) : null;
+}
+
+async function verifyWebsiteManager(req) {
+  if (!supabaseReady()) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Website staff authentication is not configured.'
+    };
   }
 
   const authorization = req.headers.authorization || '';
-  const accessToken = authorization.startsWith('Bearer ')
-    ? authorization.slice(7)
-    : '';
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
 
-  if (!accessToken) {
-    res.status(401).json({
-      success: false,
+  if (!match) {
+    return {
+      ok: false,
+      status: 401,
       error: 'Please sign in first.'
-    });
-    return null;
+    };
   }
 
+  const accessToken = match[1];
+
   try {
+    // Validate the user's access token with Supabase Auth.
     const userResponse = await fetch(
-      `${supabaseUrl}/auth/v1/user`,
+      `${SUPABASE_URL}/auth/v1/user`,
       {
         headers: {
-          apikey: secretKey,
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
           Authorization: `Bearer ${accessToken}`
         }
       }
     );
 
     if (!userResponse.ok) {
-      res.status(401).json({
-        success: false,
-        error: 'Your session is invalid or expired. Please sign in again.'
-      });
-      return null;
+      return {
+        ok: false,
+        status: 401,
+        error: 'Your session is invalid or expired.'
+      };
     }
 
     const user = await userResponse.json();
 
-    const staffUrl = new URL(
-      `${supabaseUrl}/rest/v1/staff_members`
-    );
-
-    staffUrl.searchParams.set(
-      'select',
-      'user_id,display_name,role,active'
-    );
-    staffUrl.searchParams.set('user_id', `eq.${user.id}`);
-    staffUrl.searchParams.set('active', 'eq.true');
-    staffUrl.searchParams.set('limit', '1');
-
-    const staffResponse = await fetch(staffUrl, {
-      headers: {
-        apikey: secretKey,
-        Authorization: `Bearer ${secretKey}`
-      }
-    });
-
-    if (!staffResponse.ok) {
-      throw new Error('Could not check staff permissions.');
+    if (!user?.id) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Could not verify your account.'
+      };
     }
 
-    const staffRows = await staffResponse.json();
-    const staff = staffRows[0];
+    const staffRows = await supabaseRequest(
+      '/rest/v1/staff_members' +
+      '?select=user_id,display_name,role,active' +
+      `&user_id=eq.${encodeURIComponent(user.id)}` +
+      '&active=eq.true&limit=1'
+    );
 
-    const role = String(staff?.role || '')
+    const staff = Array.isArray(staffRows)
+      ? staffRows[0]
+      : null;
+
+    if (!staff) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Your account is not an active staff member.'
+      };
+    }
+
+    const role = String(staff.role || '')
       .trim()
       .toLowerCase();
 
-    const canManage =
-      staff &&
-      staff.active === true &&
-      [
-        'chief executive producer',
-        'head officer'
-      ].includes(role);
+    const allowedRoles = [
+      'head officer',
+      'chief executive producer'
+    ];
 
-    if (!canManage) {
-      res.status(403).json({
-        success: false,
-        error: 'Only authorized senior staff can manage the map and armies.'
-      });
-      return null;
+    if (!allowedRoles.includes(role)) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'You do not have permission to manage the website.'
+      };
     }
 
     return {
-      id: user.id,
-      name: staff.display_name || user.email || 'Staff member',
-      role: staff.role
+      ok: true,
+      user,
+      staff
     };
   } catch (error) {
-    console.error('Website staff verification failed:', error);
+    console.error('Website staff verification failed:', error.message);
 
-    if (!res.headersSent) {
-      res.status(500).json({
-        success: false,
-        error: 'Could not verify staff permissions.'
-      });
-    }
-
-    return null;
+    return {
+      ok: false,
+      status: 503,
+      error: 'Staff verification is temporarily unavailable.'
+    };
   }
 }
 
+function requireWebsiteManager(req, res, next) {
+  verifyWebsiteManager(req)
+    .then(result => {
+      if (!result.ok) {
+        return res.status(result.status).json({
+          success: false,
+          error: result.error
+        });
+      }
 
-  if (!accessToken) {
-    res.status(401).json({
-      success: false,
-      error: 'Please sign in first.'
+      req.websiteStaff = result.staff;
+      req.websiteUser = result.user;
+      next();
+    })
+    .catch(error => {
+      console.error('Website authorization error:', error.message);
+
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          error: 'Website authorization failed.'
+        });
+      }
     });
-    return null;
-  }
+}
+
+async function getScheduledInvasions() {
+  if (!supabaseReady()) return [];
 
   try {
-    const userResponse = await fetch(
-      `${supabaseUrl}/auth/v1/user`,
-      {
-        headers: {
-          apikey: secretKey,
-          Authorization: `Bearer ${accessToken}`
-        }
-      }
+    const rows = await supabaseRequest(
+      '/rest/v1/events' +
+      '?select=id,event_type,title,attacking_army,defending_army,' +
+      'target_server,event_time,description,status' +
+      '&status=eq.approved' +
+      '&order=event_time.asc&limit=50'
     );
 
-    if (!userResponse.ok) {
-      res.status(401).json({
-        success: false,
-        error: 'Your session is invalid or expired. Please sign in again.'
-      });
-      return null;
-    }
-
-    const user = await userResponse.json();
-
-    const staffUrl = new URL(`${supabaseUrl}/rest/v1/staff_members`);
-    staffUrl.searchParams.set(
-      'select',
-      'user_id,display_name,role,active'
-    );
-    staffUrl.searchParams.set('user_id', `eq.${user.id}`);
-    staffUrl.searchParams.set('active', 'eq.true');
-    staffUrl.searchParams.set('limit', '1');
-
-    const staffResponse = await fetch(staffUrl, {
-      headers: {
-        apikey: secretKey,
-        Authorization: `Bearer ${secretKey}`
-      }
-    });
-
-    if (!staffResponse.ok) {
-      throw new Error('Could not check staff permissions.');
-    }
-
-    const staffRows = await staffResponse.json();
-    const staff = staffRows[0];
-
-    const role = String(staff?.role || '').trim().toLowerCase();
-
-    const canManage =
-      staff &&
-      staff.active === true &&
-      [
-        'chief executive producer',
-        'head officer'
-      ].includes(role);
-
-    if (!canManage) {
-      res.status(403).json({
-        success: false,
-        error: 'Only active Head Officers and the Chief Executive Producer can manage the map and armies.'
-      });
-      return null;
-    }
-
-    return {
-      id: user.id,
-      name: staff.display_name || user.email || 'Staff member',
-      role: staff.role
-    };
+    return Array.isArray(rows) ? rows : [];
   } catch (error) {
-    console.error('Website staff verification failed:', error);
+    console.error('Could not load scheduled invasions:', error.message);
+    return [];
+  }
+}
+
+/* ---------- PUBLIC API: HEALTH ---------- */
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    success: true,
+    database: databaseReady ? 'connected' : 'loading',
+    maintenance: maintenanceMode,
+    timestamp: new Date().toISOString()
+  });
+});
+
+/* ---------- PUBLIC API: MAP ---------- */
+
+app.get('/api/map', async (_req, res) => {
+  try {
+    res.json({
+      success: true,
+      servers: SERVERS.map(name => ({
+        name,
+        owner: map[name] || 'Freeland'
+      })),
+      map,
+      invasions: await getScheduledInvasions()
+    });
+  } catch (error) {
+    console.error('Map API error:', error.message);
 
     res.status(500).json({
       success: false,
-      error: 'Could not verify staff permissions.'
+      error: 'Could not load the map.'
     });
-
-    return null;
   }
-}
+});
 
+/* ---------- PUBLIC API: ARMIES ---------- */
 
-
-async function getScheduledInvasions() {
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  if (!supabaseUrl || !secretKey) {
-    return [];
-  }
-
+app.get('/api/armies', (_req, res) => {
   try {
-    const eventsUrl = new URL(
-      `${supabaseUrl}/rest/v1/events`
-    );
-
-    eventsUrl.searchParams.set(
-      'select',
-      'id,event_type,title,attacking_army,defending_army,target_server,event_time,description,status'
-    );
-    eventsUrl.searchParams.set('order', 'event_time.asc');
-    eventsUrl.searchParams.set('limit', '100');
-
-    const response = await fetch(eventsUrl, {
-      headers: {
-        apikey: secretKey,
-        Authorization: `Bearer ${secretKey}`
-      }
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `Supabase events returned ${response.status}`
-      );
-    }
-
-    const events = await response.json();
-    const now = Date.now();
-
-    return events.filter(event => {
-      const status = String(event.status || '').toLowerCase();
-      const type = String(event.event_type || '').toLowerCase();
-      const time = new Date(event.event_time).getTime();
-
-      return (
-        ['approved', 'accepted', 'scheduled'].includes(status) &&
-        type.includes('invasion') &&
-        Number.isFinite(time) &&
-        time >= now
-      );
-    });
-  } catch (error) {
-    console.error(
-      'Could not load scheduled invasions:',
-      error.message
-    );
-    return [];
-  }
-}
-  
-
-
-/* =========================
-   WEBSITE API
-   ========================= */
-
-
-app.get('/api/map', async (_req, res) => {
-  if (!databaseReady) {
-    return res.status(503).json({
-      success: false,
-      error: 'Database is still starting'
-    });
-  }
-
-  let invasions = [];
-
-  try {
-    const supabaseUrl = process.env.SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (supabaseUrl && serviceKey) {
-      const params = new URLSearchParams({
-        select: 'event_type,title,attacking_army,defending_army,target_server,event_time,description,status',
-        event_type: 'ilike.*invasion*',
-        status: 'in.(approved,accepted,scheduled)',
-        event_time: `gte.${new Date().toISOString()}`,
-        order: 'event_time.asc'
-      });
-
-      const response = await fetch(
-        `${supabaseUrl}/rest/v1/events?${params.toString()}`,
-        {
-          headers: {
-            apikey: serviceKey,
-            Authorization: `Bearer ${serviceKey}`
-          }
-        }
-      );
-
-      if (response.ok) {
-        invasions = await response.json();
-      } else {
-        console.error(
-          'Could not load scheduled invasions:',
-          await response.text()
-        );
-      }
-    }
-  } catch (error) {
-    console.error('Scheduled invasions API failed:', error);
-  }
-
-  return res.json({
-    success: true,
-    servers: SERVERS.map(name => ({
-/* =========================
-   MONTHLY SCORE RESET
-   ========================= */
-
-async function maybeRollMonth() {
-  const current = monthKey();
-
-  if (armies._system.month !== current) {
-    const previous = armyEntries()
-      .map(([name, data]) => ({
+    const result = armyEntries()
+      .map(([name, army]) => ({
         name,
-        points: data.points || 0
+        points: army.points,
+        land: army.land,
+        color: army.color,
+        link: army.link,
+        leaders: army.leaders
       }))
       .sort((a, b) => b.points - a.points);
 
-    armies._system.history.push({
-      month: armies._system.month,
-      rankings: previous
+    res.json({
+      success: true,
+      armies: result
     });
+  } catch (error) {
+    console.error('Armies API error:', error.message);
 
-    if (armies._system.history.length > 24) {
-      armies._system.history.shift();
-    }
-
-    for (const [, data] of armyEntries()) {
-      data.points = 1000;
-    }
-
-    armies._system.month = current;
-
-    await saveArmies();
+    res.status(500).json({
+      success: false,
+      error: 'Could not load armies.'
+    });
   }
-}
+});
+
+/* ---------- PUBLIC API: NEWS ---------- */
+
+app.get('/api/news', async (_req, res) => {
+  try {
+    if (!newsCollection) {
+      return res.status(503).json({
+        success: false,
+        error: 'News is still loading.'
+      });
+    }
+
+    const news = await newsCollection
+      .find({})
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .toArray();
+
+    res.json({
+      success: true,
+      news
+    });
+  } catch (error) {
+    console.error('News API error:', error.message);
+
+    res.status(500).json({
+      success: false,
+      error: 'Could not load news.'
+    });
+  }
+});
+
+/* ---------- MANAGER API: UPDATE SERVER OWNER ---------- */
+
+app.patch(
+  '/api/map/:server',
+  requireWebsiteManager,
+  async (req, res) => {
+    try {
+      if (!databaseReady) {
+        return res.status(503).json({
+          success: false,
+          error: 'Database is still loading.'
+        });
+      }
+
+      const server = findServer(req.params.server);
+      const ownerInput = req.body?.owner;
+
+      if (!server) {
+        return res.status(404).json({
+          success: false,
+          error: 'Server not found.'
+        });
+      }
+
+      if (typeof ownerInput !== 'string' || !ownerInput.trim()) {
+        return res.status(400).json({
+          success: false,
+          error: 'Provide an army name or Freeland as the owner.'
+        });
+      }
+
+      const owner = ownerInput.trim();
+
+      if (
+        owner.toLowerCase() !== 'freeland' &&
+        !findArmy(owner)
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'That army is not registered.'
+        });
+      }
+
+      map[server] = owner.toLowerCase() === 'freeland'
+        ? 'Freeland'
+        : findArmy(owner);
+
+      for (const [armyName, army] of armyEntries()) {
+        army.land = SERVERS.filter(
+          name =>
+            map[name].toLowerCase() === armyName.toLowerCase()
+        );
+      }
+
+      await saveMap();
+      await saveArmies();
+
+      res.json({
+        success: true,
+        server,
+        owner: map[server]
+      });
+    } catch (error) {
+      console.error('Map update error:', error.message);
+
+      res.status(500).json({
+        success: false,
+        error: 'Could not update the map.'
+      });
+    }
+  }
+);
+
+/* ---------- MANAGER API: CREATE OR UPDATE ARMY ---------- */
+
+app.put(
+  '/api/armies/:name',
+  requireWebsiteManager,
+  async (req, res) => {
+    try {
+      if (!databaseReady) {
+        return res.status(503).json({
+          success: false,
+          error: 'Database is still loading.'
+        });
+      }
+
+      const name = String(req.params.name || '').trim();
+      const points = req.body?.points;
+      const color = req.body?.color;
+      const link = req.body?.link;
+      const leaders = req.body?.leaders;
+
+      if (!name || name.length > 60 || name === '_system') {
+        return res.status(400).json({
+          success: false,
+          error: 'Provide a valid army name (1–60 characters).'
+        });
+      }
+
+      const existingName = findArmy(name);
+      const finalName = existingName || name;
+      const current = armies[finalName] || normalizeArmy({});
+
+      if (
+        points !== undefined &&
+        (!Number.isFinite(Number(points)) || Number(points) < 0)
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Points must be a non-negative number.'
+        });
+      }
+
+      if (
+        color !== undefined &&
+        (typeof color !== 'string' ||
+          !/^#[0-9a-fA-F]{6}$/.test(color))
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Color must be a hex value such as #3498db.'
+        });
+      }
+
+      if (link !== undefined && typeof link !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'Link must be text.'
+        });
+      }
+
+      if (leaders !== undefined && !Array.isArray(leaders)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Leaders must be a list.'
+        });
+      }
+
+      armies[finalName] = {
+        ...current,
+        points: points === undefined
+          ? current.points
+          : Number(points),
+        color: color === undefined ? current.color : color,
+        link: link === undefined ? current.link : link,
+        leaders: leaders === undefined
+          ? current.leaders
+          : leaders.map(value => String(value).slice(0, 100))
+      };
+
+      // If the army was renamed only by case, preserve existing ownership.
+      for (const server of SERVERS) {
+        if (
+          map[server].toLowerCase() === finalName.toLowerCase()
+        ) {
+          map[server] = finalName;
+        }
+      }
+
+      armies[finalName].land = SERVERS.filter(
+        server =>
+          map[server].toLowerCase() === finalName.toLowerCase()
+      );
+
+      await saveArmies();
+      await saveMap();
+
+      res.json({
+        success: true,
+        army: {
+          name: finalName,
+          ...armies[finalName]
+        }
+      });
+    } catch (error) {
+      console.error('Army update error:', error.message);
+
+      res.status(500).json({
+        success: false,
+        error: 'Could not save the army.'
+      });
+    }
+  }
+);
+
+/* ---------- MANAGER API: DELETE ARMY ---------- */
+
+app.delete(
+  '/api/armies/:name',
+  requireWebsiteManager,
+  async (req, res) => {
+    try {
+      const name = findArmy(req.params.name);
+
+      if (!name) {
+        return res.status(404).json({
+          success: false,
+          error: 'Army not found.'
+        });
+      }
+
+      for (const server of SERVERS) {
+        if (map[server].toLowerCase() === name.toLowerCase()) {
+          map[server] = 'Freeland';
+        }
+      }
+
+      delete armies[name];
+
+      await saveMap();
+      await saveArmies();
+
+      res.json({
+        success: true,
+        message: `${name} was removed. Its servers are now Freeland.`
+      });
+    } catch (error) {
+      console.error('Army deletion error:', error.message);
+
+      res.status(500).json({
+        success: false,
+        error: 'Could not delete the army.'
+      });
+    }
+  }
+);
 
 /* =========================
-   DISCORD COMMANDS
-   ========================= */
+   SECTION 3 COMPLETE
+========================= */
+
+
+/* =========================
+   SECTION 4 — DISCORD COMMANDS
+========================= */
+
+function parseQuotedOrPlain(text) {
+  return String(text || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function getCommandArguments(content) {
+  return content.slice(PREFIX.length).trim().split(/\s+/);
+}
+
+function addArmyPoints(armyName, amount) {
+  const name = findArmy(armyName);
+  if (!name) return null;
+
+  armies[name].points = Math.max(
+    0,
+    Number(armies[name].points || 0) + amount
+  );
+
+  return name;
+}
+
+async function sendHelp(message) {
+  const embed = new EmbedBuilder()
+    .setColor('#3498db')
+    .setTitle('Club Penguin 24/7 — Commands')
+    .setDescription(
+      [
+        '**General**',
+        '`!help` — Show this help menu',
+        '`!rules` — View server rules',
+        '`!statusreport` — View bot status',
+        '`!map` — View server ownership',
+        '`!armies` — View registered armies',
+        '`!top10` — View the army leaderboard',
+        '`!lastmonth` — View last month’s recorded scores',
+        '`!latestnews` — View recent news',
+        '`!invite` — Get the server invite',
+        '',
+        '**Head Officer commands**',
+        '`!army register "Army Name"`',
+        '`!army remove "Army Name"`',
+        '`!land add "Server Name" "Army Name"`',
+        '`!land remove "Server Name"`',
+        '`!points "Army Name" amount`',
+        '`!battle "Army Name" win|loss|tie`',
+        '`!tournament "Army Name" participation|win|runner-up`',
+        '`!invasion "Army Name" success|defend`',
+        '`!promote @user @role`',
+        '`!demote @user @role`',
+        '`!warn @user reason`',
+        '`!kick @user reason`',
+        '`!ban @user reason`',
+        '`!maintenance on|off`',
+        '',
+        '**Editor commands**',
+        '`!news Title | News content`'
+      ].join('\n')
+    )
+    .setFooter({
+      text: 'Some commands require specific staff roles.'
+    });
+
+  await message.reply({ embeds: [embed] });
+}
 
 client.on('messageCreate', async message => {
-  if (
-    message.author.bot ||
-    !message.guild ||
-    !message.content.startsWith(PREFIX)
-  ) {
-    return;
-  }
-
-  const parts = message.content
-    .slice(PREFIX.length)
-    .trim()
-    .split(/\s+/);
-
-  const command = (parts.shift() || '').toLowerCase();
-  const args = parts;
-
-  if (!command) return;
-
   try {
-    if (
-      !databaseReady &&
-      !['help', 'maintenance'].includes(command)
-    ) {
-      return message.reply(
-        'The database is still starting. Please try again shortly.'
-      );
+    if (message.author.bot || !message.guild) return;
+    if (!message.content.startsWith(PREFIX)) return;
+
+    const parts = getCommandArguments(message.content);
+    const command = (parts.shift() || '').toLowerCase();
+    const argsText = parts.join(' ').trim();
+
+    // During maintenance, ordinary users receive the announcement.
+    if (!canUseBot(message.member)) {
+      await message.reply(MAINTENANCE_ANNOUNCEMENT);
+      return;
     }
 
-    /* =========================
-       MAINTENANCE COMMAND
-       ========================= */
-
-    if (command === 'maintenance') {
-      if (!isStaff(message.member)) {
-        return message.reply(
-          'You do not have permission to use this command.'
-        );
-      }
-
-      const requestedAction = (args[0] || '').toLowerCase();
-
-      const disabling = [
-        'off',
-        'disable',
-        'stop'
-      ].includes(requestedAction);
-
-      if (disabling && !maintenanceMode) {
-        return message.reply(
-          'Maintenance mode is already disabled.'
-        );
-      }
-
-      if (!disabling && maintenanceMode) {
-        return message.reply(
-          'Maintenance mode is already enabled. Use `!maintenance off` to disable it.'
-        );
-      }
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(
-            `maint_${disabling ? 'disable' : 'enable'}:${message.author.id}`
-          )
-          .setLabel(
-            disabling
-              ? 'Yes, disable maintenance'
-              : 'Yes, enable maintenance'
-          )
-          .setStyle(
-            disabling
-              ? ButtonStyle.Success
-              : ButtonStyle.Danger
-          ),
-
-        new ButtonBuilder()
-          .setCustomId(`maint_cancel:${message.author.id}`)
-          .setLabel('No, cancel')
-          .setStyle(ButtonStyle.Secondary)
-      );
-
-      return message.reply({
-        content: disabling
-          ? 'Are you sure you want to disable maintenance mode?'
-          : 'Are you sure you want to enable maintenance mode?',
-        components: [row]
-      });
+    if (!databaseReady && !['help', 'rules', 'invite', 'statusreport'].includes(command)) {
+      await message.reply('The database is still loading. Please try again shortly.');
+      return;
     }
-
-    // During maintenance, regular members receive the notice.
-    // Staff can still run commands.
-    if (maintenanceMode && !isStaff(message.member)) {
-      return message.reply({
-        content: MAINTENANCE_NOTICE
-      });
-    }
-
-    /* =========================
-       HELP
-       ========================= */
 
     if (command === 'help') {
-      return message.reply(
-        '**🐧 Club Penguin 24/7 Bot Commands**\n' +
-        '`!help` `!invite` `!rules` `!statusreport`\n' +
-        '`!map` `!armies` `!top10` `!lastmonth`\n' +
-        '`!army register/remove` `!land add/remove`\n' +
-        '`!points` `!battle` `!tournament` `!invasion`\n' +
-        '`!promote` `!demote` `!news` `!latestnews`\n' +
-        '`!warn` `!kick` `!ban`\n' +
-        'Staff: `!maintenance` `!maintenance off`'
-      );
+      return sendHelp(message);
     }
-
-    /* =========================
-       INVITE
-       ========================= */
-
-    if (command === 'invite') {
-      return message.reply(INVITE_LINK);
-    }
-
-    /* =========================
-       RULES
-       ========================= */
 
     if (command === 'rules') {
-      return message.reply(
-        '**📜 Club Penguin 24/7 Rules**\n' +
-        '**Map:** Respect territory and approved ownership changes.\n' +
-        '**Battles:** No cheating, fake attendance, or disruption.\n' +
-        '**Server:** No spam, harassment, or inappropriate content. Follow staff instructions.'
-      );
-    }
-
-    /* =========================
-       STATUS REPORT
-       ========================= */
-
-    if (command === 'statusreport') {
-      return message.reply(
-        `**Bot Status**\n` +
-        `Discord: ${client.isReady() ? 'Connected' : 'Connecting'}\n` +
-        `MongoDB: ${databaseReady ? 'Connected' : 'Not connected'}\n` +
-        `Maintenance: ${maintenanceMode ? 'Enabled' : 'Disabled'}\n` +
-        `Registered armies: ${armyEntries().length}\n` +
-        `Map servers: ${SERVERS.length}`
-      );
-    }
-
-    /* =========================
-       MAP
-       ========================= */
-
-    if (command === 'map') {
       const embed = new EmbedBuilder()
-        .setTitle('🗺️ Club Penguin 24/7 Map')
-        .setDescription(
-          SERVERS
-            .map(server => `**${server}** — ${map[server] || 'Freeland'}`)
-            .join('\n')
-        )
-        .setColor(0x3498DB);
+        .setColor('#3498db')
+        .setTitle('Club Penguin 24/7 — Rules')
+        .setDescription([
+          '1. Treat everyone respectfully.',
+          '2. No harassment, threats, or targeted abuse.',
+          '3. Do not spam or disrupt events.',
+          '4. Keep battles and invasions honest.',
+          '5. Do not fake attendance or battle results.',
+          '6. Follow staff instructions and use the appropriate channels.',
+          '7. Do not exploit bots, APIs, or website features.',
+          '8. Contact leadership if you believe a decision was unfair.'
+        ].join('\n'));
 
       return message.reply({ embeds: [embed] });
     }
 
-    /* =========================
-       ARMIES
-       ========================= */
+    if (command === 'invite') {
+      return message.reply(`Join Club Penguin 24/7: ${INVITE_LINK}`);
+    }
+
+    if (command === 'statusreport') {
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(databaseReady ? '#2ecc71' : '#e67e22')
+            .setTitle('Club Penguin 24/7 — Status')
+            .addFields(
+              {
+                name: 'Bot',
+                value: client.isReady() ? 'Online' : 'Starting',
+                inline: true
+              },
+              {
+                name: 'Database',
+                value: databaseReady ? 'Connected' : 'Loading',
+                inline: true
+              },
+              {
+                name: 'Mode',
+                value: maintenanceMode ? 'Maintenance / leave' : 'Operational',
+                inline: true
+              }
+            )
+            .setTimestamp()
+        ]
+      });
+    }
+
+    if (command === 'maintenance') {
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can change maintenance mode.');
+      }
+
+      const setting = (parts[0] || '').toLowerCase();
+
+      if (!['on', 'off'].includes(setting)) {
+        return message.reply('Usage: `!maintenance on` or `!maintenance off`');
+      }
+
+      maintenanceMode = setting === 'on';
+
+      await logAction(
+        message.guild,
+        `${message.author.tag} set maintenance mode to ${maintenanceMode ? 'ON' : 'OFF'}.`
+      );
+
+      if (maintenanceMode) {
+        await message.channel.send(MAINTENANCE_ANNOUNCEMENT);
+      }
+
+      return message.reply(
+        `Maintenance mode is now **${maintenanceMode ? 'ON' : 'OFF'}**.`
+      );
+    }
+
+    if (command === 'map') {
+      const embed = new EmbedBuilder()
+        .setColor('#3498db')
+        .setTitle('Club Penguin 24/7 — World Map')
+        .setDescription(formatServerMap().slice(0, 4000))
+        .setFooter({ text: 'Website map API: /api/map' });
+
+      return message.reply({ embeds: [embed] });
+    }
 
     if (command === 'armies') {
-      const list = armyEntries()
-        .sort((a, b) => b[1].points - a[1].points)
-        .map(([name, data]) => `**${name}** — ${data.points} points`);
+      const embed = new EmbedBuilder()
+        .setColor('#3498db')
+        .setTitle('Registered Armies')
+        .setDescription(formatArmyList().slice(0, 4000));
 
-      return message.reply(
-        list.length
-          ? `**🏳️ Registered Armies**\n${list.join('\n')}`
-          : 'No armies are registered.'
-      );
+      return message.reply({ embeds: [embed] });
     }
-
-    /* =========================
-       TOP 10
-       ========================= */
 
     if (command === 'top10') {
-      const list = armyEntries()
+      const top = armyEntries()
         .sort((a, b) => b[1].points - a[1].points)
-        .slice(0, 10)
-        .map(
-          ([name, data], index) =>
-            `**${index + 1}. ${name}** — ${data.points} points`
-        );
+        .slice(0, 10);
 
-      return message.reply(
-        list.join('\n') || 'No scores are available.'
-      );
+      const description = top.length
+        ? top.map(([name, army], index) =>
+            `**${index + 1}. ${name}** — ${army.points} points`
+          ).join('\n')
+        : 'No armies are registered yet.';
+
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor('#f1c40f')
+            .setTitle('Army Top 10')
+            .setDescription(description)
+        ]
+      });
     }
-
-    /* =========================
-       LAST MONTH
-       ========================= */
 
     if (command === 'lastmonth') {
-      const previous = armies._system.history.at(-1);
+      const previousDate = new Date();
+      previousDate.setUTCDate(1);
+      previousDate.setUTCMonth(previousDate.getUTCMonth() - 1);
 
-      return message.reply(
-        previous?.rankings?.length
-          ? `**Previous month: ${previous.month}**\n` +
-            previous.rankings
-              .slice(0, 10)
-              .map(
-                (army, index) =>
-                  `**${index + 1}. ${army.name}** — ${army.points} points`
-              )
-              .join('\n')
-          : 'No previous-month scores have been saved yet.'
-      );
+      const previousMonth = previousDate.toISOString().slice(0, 7);
+      const history = armies._system?.history?.[previousMonth];
+
+      if (!history || !Object.keys(history).length) {
+        return message.reply(`No saved leaderboard was found for **${previousMonth}**.`);
+      }
+
+      const description = Object.entries(history)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .slice(0, 10)
+        .map(([name, points], index) =>
+          `**${index + 1}. ${name}** — ${points} points`
+        ).join('\n');
+
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor('#9b59b6')
+            .setTitle(`Previous Month's Top 10 — ${previousMonth}`)
+            .setDescription(description || 'No scores recorded.')
+        ]
+      });
     }
 
-    /* =========================
-       ARMY REGISTER / REMOVE
-       ========================= */
+    if (command === 'latestnews') {
+      if (!newsCollection) {
+        return message.reply('The news database is not ready yet.');
+      }
+
+      const items = await newsCollection
+        .find({})
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .toArray();
+
+      if (!items.length) {
+        return message.reply('There are no news reports yet.');
+      }
+
+      const embed = new EmbedBuilder()
+        .setColor('#3498db')
+        .setTitle('Latest Club Penguin 24/7 News')
+        .setDescription(
+          items.map(item =>
+            `**${String(item.title || 'Untitled').slice(0, 200)}**\n` +
+            `${String(item.content || item.description || '').slice(0, 700)}`
+          ).join('\n\n').slice(0, 4000)
+        );
+
+      return message.reply({ embeds: [embed] });
+    }
+
+    if (command === 'news') {
+      if (!isEditor(message.member)) {
+        return message.reply('You need the Editor or Head Officer role to publish news.');
+      }
+
+      const separator = argsText.indexOf('|');
+
+      if (separator < 1 || !argsText.slice(separator + 1).trim()) {
+        return message.reply('Usage: `!news Title | News content`');
+      }
+
+      const title = parseQuotedOrPlain(argsText.slice(0, separator));
+      const content = argsText.slice(separator + 1).trim();
+
+      if (title.length > 200 || content.length > 5000) {
+        return message.reply('The title must be 200 characters or less, and the content must be 5,000 characters or less.');
+      }
+
+      await saveNewsItem({
+        title,
+        content,
+        author: message.author.tag,
+        authorId: message.author.id
+      });
+
+      await logAction(
+        message.guild,
+        `${message.author.tag} published news: ${title}`
+      );
+
+      return message.reply(`News published: **${title}**`);
+    }
 
     if (command === 'army') {
       if (!isHeadOfficer(message.member)) {
-        return message.reply(
-          'Only Head Officers can manage armies.'
-        );
+        return message.reply('Only Head Officers can manage armies.');
       }
 
-      const action = (args.shift() || '').toLowerCase();
+      const action = (parts.shift() || '').toLowerCase();
+      const name = parseQuotedOrPlain(parts.join(' '));
+
+      if (!name) {
+        return message.reply('Usage: `!army register "Army Name"` or `!army remove "Army Name"`');
+      }
 
       if (action === 'register') {
-        const [name, hex, link, leaders] = splitPipe(args);
-
-        if (!name || !hex || !link || !leaders) {
-          return message.reply(
-            'Usage: `!army register NAME | HEX | LINK | LEADERS`'
-          );
+        if (name.length > 60 || name.toLowerCase() === '_system') {
+          return message.reply('Army names must be 1–60 characters.');
         }
 
         if (findArmy(name)) {
-          return message.reply(
-            'That army is already registered.'
-          );
+          return message.reply('That army is already registered.');
         }
 
-        armies[name] = {
-          points: 1000,
-          land: [],
-          color: hex,
-          link,
-          leaders,
-          registeredAt: new Date()
-        };
-
+        armies[name] = normalizeArmy({});
         await saveArmies();
 
-        return message.reply(
-          `Registered **${name}** with 1000 points.`
-        );
+        await logAction(message.guild, `${message.author.tag} registered army ${name}.`);
+        return message.reply(`Army **${name}** registered with 1,000 points.`);
       }
 
       if (action === 'remove') {
-        const name = findArmy(args.join(' '));
+        const existing = findArmy(name);
 
-        if (!name) {
-          return message.reply(
-            'Army not found. Usage: `!army remove NAME`'
-          );
+        if (!existing) {
+          return message.reply('That army is not registered.');
         }
 
-        delete armies[name];
-
         for (const server of SERVERS) {
-          if (map[server] === name) {
+          if (map[server].toLowerCase() === existing.toLowerCase()) {
             map[server] = 'Freeland';
           }
         }
 
-        await saveArmies();
+        delete armies[existing];
         await saveMap();
+        await saveArmies();
 
-        return message.reply(
-          `Removed **${name}** and released its territories.`
-        );
+        await logAction(message.guild, `${message.author.tag} removed army ${existing}.`);
+        return message.reply(`Army **${existing}** removed. Its servers are now Freeland.`);
       }
 
-      return message.reply(
-        'Usage: `!army register NAME | HEX | LINK | LEADERS` or `!army remove NAME`'
-      );
+      return message.reply('Usage: `!army register "Army Name"` or `!army remove "Army Name"`');
     }
-
-    /* =========================
-       LAND ADD / REMOVE
-       ========================= */
 
     if (command === 'land') {
       if (!isHeadOfficer(message.member)) {
-        return message.reply(
-          'Only Head Officers can change territory.'
-        );
+        return message.reply('Only Head Officers can manage server ownership.');
       }
 
-      const action = (args.shift() || '').toLowerCase();
+      const action = (parts.shift() || '').toLowerCase();
+      const serverInput = parts.shift();
+      const serverName = parseQuotedOrPlain(serverInput);
+      const server = findServer(serverName);
+
+      if (!server) {
+        return message.reply('Server not found. Use the exact server name from `!map`.');
+      }
 
       if (action === 'add') {
-        const [serverInput, armyInput] = splitPipe(args);
-        const server = findServer(serverInput);
+        const armyInput = parseQuotedOrPlain(parts.join(' '));
         const armyName = findArmy(armyInput);
 
-        if (!server || !armyName) {
-          return message.reply(
-            'Usage: `!land add SERVER | REGISTERED ARMY`'
+        if (!armyName) {
+          return message.reply('That army is not registered.');
+        }
+
+        map[server] = armyName;
+        await saveMap();
+
+        for (const [name, army] of armyEntries()) {
+          army.land = SERVERS.filter(
+            item => map[item].toLowerCase() === name.toLowerCase()
           );
         }
 
-        const previous = map[server] || 'Freeland';
-        map[server] = armyName;
-
-        await saveMap();
-
-        return message.reply(
-          `Territory updated: **${server}** is now owned by **${armyName}** (previous owner: ${previous}).`
-        );
+        await saveArmies();
+        await logAction(message.guild, `${message.author.tag} assigned ${server} to ${armyName}.`);
+        return message.reply(`**${server}** is now owned by **${armyName}**.`);
       }
 
       if (action === 'remove') {
-        const server = findServer(args.join(' '));
-
-        if (!server) {
-          return message.reply('Invalid server name.');
-        }
-
-        const previous = map[server] || 'Freeland';
         map[server] = 'Freeland';
 
-        await saveMap();
+        for (const [name, army] of armyEntries()) {
+          army.land = SERVERS.filter(
+            item => map[item].toLowerCase() === name.toLowerCase()
+          );
+        }
 
-        return message.reply(
-          `**${server}** is now Freeland. Previous owner: **${previous}**.`
-        );
+        await saveMap();
+        await saveArmies();
+
+        await logAction(message.guild, `${message.author.tag} made ${server} Freeland.`);
+        return message.reply(`**${server}** is now Freeland.`);
       }
 
-      return message.reply(
-        'Usage: `!land add SERVER | ARMY` or `!land remove SERVER`'
-      );
+      return message.reply('Usage: `!land add "Server Name" "Army Name"` or `!land remove "Server Name"`');
     }
-
-    /* =========================
-       POINTS
-       ========================= */
 
     if (command === 'points') {
       if (!isHeadOfficer(message.member)) {
-        return message.reply(
-          'Only Head Officers can change points.'
-        );
+        return message.reply('Only Head Officers can edit army points.');
       }
 
-      const [name, amountText, ...reasonParts] = args;
-      const armyName = findArmy(name);
-      const amount = Number(amountText);
+      const amount = Number(parts.pop());
+      const armyInput = parseQuotedOrPlain(parts.join(' '));
+      const armyName = findArmy(armyInput);
 
-      if (
-        !armyName ||
-        !Number.isFinite(amount) ||
-        !reasonParts.length
-      ) {
-        return message.reply(
-          'Usage: `!points ARMY AMOUNT REASON`'
-        );
+      if (!armyName || !Number.isFinite(amount)) {
+        return message.reply('Usage: `!points "Army Name" amount`');
       }
 
-      armies[armyName].points += amount;
+      armies[armyName].points = Math.max(0, amount);
       await saveArmies();
 
-      return message.reply(
-        `Updated **${armyName}** by ${amount >= 0 ? '+' : ''}${amount} points. ` +
-        `New total: **${armies[armyName].points}**. ` +
-        `Reason: ${reasonParts.join(' ')}`
-      );
+      await logAction(message.guild, `${message.author.tag} set ${armyName} to ${amount} points.`);
+      return message.reply(`**${armyName}** now has **${armies[armyName].points}** points.`);
     }
 
-    /* =========================
-       BATTLES / TOURNAMENTS
-       ========================= */
-
-    if (command === 'battle' || command === 'tournament') {
-      if (!isStaff(message.member)) {
-        return message.reply('Staff only.');
+    if (command === 'battle') {
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can record battle results.');
       }
 
-      const [result, ...rest] = args;
-      const armyName = findArmy(rest[0]);
+      const result = (parts.pop() || '').toLowerCase();
+      const armyInput = parseQuotedOrPlain(parts.join(' '));
+      const armyName = findArmy(armyInput);
 
-      if (!armyName) {
-        return message.reply(
-          `Usage: \`!${command} RESULT ARMY [DETAILS]\``
-        );
+      const points = {
+        win: 10,
+        loss: -5,
+        tie: 3
+      };
+
+      if (!armyName || points[result] === undefined) {
+        return message.reply('Usage: `!battle "Army Name" win|loss|tie`');
       }
 
-      const key = (result || '').toLowerCase();
-
-      const points = command === 'battle'
-        ? ({ win: 10, loss: -5, tie: 3 })[key]
-        : ({
-            participation: 10,
-            win: 30,
-            runnerup: 15,
-            'runner-up': 15
-          })[key];
-
-      if (points === undefined) {
-        return message.reply(
-          command === 'battle'
-            ? 'Result must be win, loss, or tie.'
-            : 'Result must be participation, win, or runnerup.'
-        );
-      }
-
-      armies[armyName].points += points;
+      addArmyPoints(armyName, points[result]);
       await saveArmies();
 
-      return message.reply(
-        `${command === 'battle' ? 'Battle' : 'Tournament'} score recorded for ` +
-        `**${armyName}**: ${points > 0 ? '+' : ''}${points} points. ` +
-        `Total: ${armies[armyName].points}.`
-      );
+      await logAction(message.guild, `${message.author.tag} recorded a ${result} for ${armyName} (${points[result] >= 0 ? '+' : ''}${points[result]}).`);
+      return message.reply(`Recorded **${result}** for **${armyName}**. Change: ${points[result] >= 0 ? '+' : ''}${points[result]} points.`);
     }
 
-    /* =========================
-       INVASIONS
-       ========================= */
+    if (command === 'tournament') {
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can record tournament results.');
+      }
+
+      const result = (parts.pop() || '').toLowerCase();
+      const armyInput = parseQuotedOrPlain(parts.join(' '));
+      const armyName = findArmy(armyInput);
+
+      const points = {
+        participation: 10,
+        win: 30,
+        'runner-up': 15
+      };
+
+      if (!armyName || points[result] === undefined) {
+        return message.reply('Usage: `!tournament "Army Name" participation|win|runner-up`');
+      }
+
+      addArmyPoints(armyName, points[result]);
+      await saveArmies();
+
+      await logAction(message.guild, `${message.author.tag} recorded tournament ${result} for ${armyName} (+${points[result]}).`);
+      return message.reply(`Recorded tournament **${result}** for **${armyName}** (+${points[result]} points).`);
+    }
 
     if (command === 'invasion') {
-      if (!isStaff(message.member)) {
-        return message.reply('Staff only.');
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can record invasions.');
       }
 
-      const [result, ...rest] = args;
-      const armyName = findArmy(rest[0]);
+      const result = (parts.pop() || '').toLowerCase();
+      const armyInput = parseQuotedOrPlain(parts.join(' '));
+      const armyName = findArmy(armyInput);
 
-      if (!armyName) {
-        return message.reply(
-          'Usage: `!invasion success|defend ARMY [DETAILS]`'
-        );
-      }
-
-      const points = ({
+      const points = {
         success: 15,
         defend: 10
-      })[(result || '').toLowerCase()];
+      };
 
-      if (points === undefined) {
-        return message.reply(
-          'Result must be success or defend.'
-        );
+      if (!armyName || points[result] === undefined) {
+        return message.reply('Usage: `!invasion "Army Name" success|defend`');
       }
 
-      armies[armyName].points += points;
+      addArmyPoints(armyName, points[result]);
       await saveArmies();
 
-      return message.reply(
-        `Invasion recorded for **${armyName}**: +${points} points. ` +
-        `Total: ${armies[armyName].points}.`
-      );
+      await logAction(message.guild, `${message.author.tag} recorded invasion result ${result} for ${armyName} (+${points[result]}).`);
+      return message.reply(`Recorded invasion result for **${armyName}** (+${points[result]} points).`);
     }
 
-    /* =========================
-       PROMOTE / DEMOTE
-       ========================= */
-
     if (command === 'promote' || command === 'demote') {
-      if (!isStaff(message.member)) {
-        return message.reply('Staff only.');
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can manage roles.');
       }
 
       const target = message.mentions.members.first();
+      const role = message.mentions.roles.first();
 
-      if (!target) {
-        return message.reply(
-          `Usage: \`!${command} @USER ROLE_NAME\``
-        );
+      if (!target || !role) {
+        return message.reply(`Usage: \`!${command} @user @role\``);
       }
 
-      const roleName = args
-        .filter(argument => !/^<@!?\d+>$/.test(argument))
-        .join(' ');
-
-      const role = message.guild.roles.cache.find(
-        role =>
-          role.name.toLowerCase() === roleName.toLowerCase() ||
-          role.id === roleName
-      );
-
-      if (!role) {
-        return message.reply(
-          'I could not find that role. Use the exact role name or ID.'
-        );
+      if (
+        !message.guild.members.me.permissions.has('ManageRoles') ||
+        role.position >= message.guild.members.me.roles.highest.position
+      ) {
+        return message.reply('I cannot manage that role. Check my Manage Roles permission and role hierarchy.');
       }
 
       if (command === 'promote') {
@@ -1223,380 +1450,232 @@ client.on('messageCreate', async message => {
         await target.roles.remove(role);
       }
 
-      return message.reply(
-        `${command === 'promote' ? 'Added' : 'Removed'} **${role.name}** ` +
-        `${command === 'promote' ? 'to' : 'from'} ${target}.`
-      );
+      await logAction(message.guild, `${message.author.tag} ${command}d ${target.user.tag} ${command === 'promote' ? 'to' : 'from'} ${role.name}.`);
+      return message.reply(`${command === 'promote' ? 'Added' : 'Removed'} **${role.name}** ${command === 'promote' ? 'to' : 'from'} ${target}.`);
     }
 
-    /* =========================
-       PUBLISH NEWS
-       ========================= */
-
-    if (command === 'news') {
-      if (!isEditor(message.member)) {
-        return message.reply(
-          'Only Editors and staff can publish news.'
-        );
-      }
-
-      const [headline, article, author, link] = splitPipe(args);
-
-      if (!headline || !article || !author) {
-        return message.reply(
-          'Usage: `!news HEADLINE | ARTICLE | AUTHOR | LINK`'
-        );
-      }
-
-      const item = {
-        headline,
-        article,
-        author,
-        link: link || '',
-        createdAt: new Date(),
-        submittedBy: message.author.id
-      };
-
-      await newsCollection.insertOne(item);
-
-      const embed = new EmbedBuilder()
-        .setTitle(headline.slice(0, 256))
-        .setDescription(article.slice(0, 4000))
-        .addFields({
-          name: 'Author',
-          value: author.slice(0, 1024)
-        })
-        .setColor(0x3498DB)
-        .setTimestamp(item.createdAt);
-
-      if (/^https?:\/\//i.test(link || '')) {
-        embed.setURL(link);
-      }
-
-      return message.reply({ embeds: [embed] });
-    }
-
-    /* =========================
-       LATEST NEWS
-       ========================= */
-
-    if (command === 'latestnews') {
-      const items = await newsCollection
-        .find({})
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .toArray();
-
-      return message.reply(
-        items.length
-          ? items.map(
-              item =>
-                `**${item.headline}**\n${item.article}\n— ${item.author}` +
-                `${item.link ? ` · ${item.link}` : ''}`
-            ).join('\n\n').slice(0, 1900)
-          : 'No news has been published yet.'
-      );
-    }
-
-    /* =========================
-       WARN / KICK / BAN
-       ========================= */
-
-    if (['warn', 'kick', 'ban'].includes(command)) {
+    if (command === 'warn' || command === 'kick' || command === 'ban') {
       if (!isStaff(message.member)) {
-        return message.reply('Staff only.');
+        return message.reply('You need the staff role to use this command.');
       }
 
       const target = message.mentions.members.first();
+      const reason = argsText.replace(/<@!?\d+>/, '').trim() || 'No reason provided.';
 
       if (!target) {
-        return message.reply(
-          `Usage: \`!${command} @USER REASON\``
-        );
+        return message.reply(`Usage: \`!${command} @user reason\``);
       }
 
-      const reason = args
-        .filter(argument => !/^<@!?\d+>$/.test(argument))
-        .join(' ')
-        .trim() || 'No reason provided';
+      if (target.id === message.author.id) {
+        return message.reply('You cannot use this command on yourself.');
+      }
 
       if (command === 'warn') {
-        await target.send(
-          `You have received a warning in **${message.guild.name}**. Reason: ${reason}`
-        ).catch(() => null);
+        try {
+          await target.send(`You have received a warning in **${message.guild.name}**.\nReason: ${reason}`);
+        } catch {
+          // The user may have DMs disabled.
+        }
 
-        await logAction(
-          message.guild,
-          'Member Warned',
-          `**Member:** ${target.user.tag}\n` +
-          `**By:** ${message.author.tag}\n` +
-          `**Reason:** ${reason}`
-        );
+        await logAction(message.guild, `WARNING: ${target.user.tag} warned by ${message.author.tag}. Reason: ${reason}`);
+        return message.reply(`Warning recorded for ${target}. Reason: ${reason}`);
+      }
 
-        return message.reply(
-          `Warned ${target}. Reason: ${reason}`
-        );
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can kick or ban members.');
+      }
+
+      if (!target.kickable && command === 'kick') {
+        return message.reply('I cannot kick that member. Check my permissions and role hierarchy.');
+      }
+
+      if (!target.bannable && command === 'ban') {
+        return message.reply('I cannot ban that member. Check my permissions and role hierarchy.');
       }
 
       if (command === 'kick') {
-        if (!target.kickable) {
-          return message.reply(
-            'I cannot kick that member. Check my role position and permissions.'
-          );
-        }
-
         await target.kick(reason);
-
-        await logAction(
-          message.guild,
-          'Member Kicked',
-          `**Member:** ${target.user.tag}\n` +
-          `**By:** ${message.author.tag}\n` +
-          `**Reason:** ${reason}`
-        );
-
-        return message.reply(
-          `Kicked **${target.user.tag}**. Reason: ${reason}`
-        );
+      } else {
+        await target.ban({ reason });
       }
 
-      if (!target.bannable) {
-        return message.reply(
-          'I cannot ban that member. Check my role position and permissions.'
-        );
-      }
-
-      await target.ban({ reason });
-
-      await logAction(
-        message.guild,
-        'Member Banned',
-        `**Member:** ${target.user.tag}\n` +
-        `**By:** ${message.author.tag}\n` +
-        `**Reason:** ${reason}`
-      );
-
-      return message.reply(
-        `Banned **${target.user.tag}**. Reason: ${reason}`
-      );
+      await logAction(message.guild, `${command.toUpperCase()}: ${target.user.tag} by ${message.author.tag}. Reason: ${reason}`);
+      return message.reply(`${target.user.tag} was ${command === 'kick' ? 'kicked' : 'banned'}. Reason: ${reason}`);
     }
-  } catch (error) {
-    console.error(
-      `Command error [${command}] by ${message.author.tag}:`,
-      error
-    );
 
-    return message.reply(
-      'Something went wrong while running that command. The bot logs contain the error.'
-    ).catch(() => null);
+    // Unknown commands are ignored.
+  } catch (error) {
+    console.error('Discord command error:', error);
+
+    if (message.channel?.isTextBased()) {
+      await message.reply('Something went wrong while running that command. Check the Render logs for details.')
+        .catch(() => {});
+    }
   }
 });
 
+/* =========================
+   SECTION 4 COMPLETE
+========================= */
+
 
 /* =========================
-   MAINTENANCE BUTTONS
-   ========================= */
+   SECTION 5 — STARTUP & ERRORS
+========================= */
 
-client.on('interactionCreate', async interaction => {
-  if (!interaction.isButton()) return;
+const PRESENCE_MESSAGES = [
+  'Club Penguin 24/7 is shut down',
+  'Temporary leave of absence',
+  'Leadership issues are being addressed',
+  'Use !help for available commands'
+];
 
-  const customId = interaction.customId;
+let presenceIndex = 0;
 
-  if (
-    !customId.startsWith('maint_enable:') &&
-    !customId.startsWith('maint_disable:') &&
-    !customId.startsWith('maint_cancel:')
-  ) {
-    return;
-  }
+function updateBotPresence() {
+  if (!client.user) return;
 
-  const [action, ownerId] = customId.split(':');
+  const statusText = maintenanceMode
+    ? PRESENCE_MESSAGES[presenceIndex % PRESENCE_MESSAGES.length]
+    : 'Club Penguin 24/7';
 
-  // Acknowledge the click immediately so it doesn't expire.
-  try {
-    await interaction.deferUpdate();
-  } catch (error) {
-    console.error(
-      'Could not acknowledge maintenance button:',
-      error.code || error.message
-    );
-    return;
-  }
-
-  // Only the person who opened the confirmation can use it.
-  if (interaction.user.id !== ownerId) {
-    try {
-      await interaction.followUp({
-        content:
-          'Only the person who ran `!maintenance` can use these buttons.',
-        flags: 64
-      });
-    } catch (error) {
-      console.error('Could not send button permission notice:', error);
-    }
-    return;
-  }
-
-  if (!isStaff(interaction.member)) {
-    try {
-      await interaction.followUp({
-        content:
-          'You no longer have permission to change maintenance mode.',
-        flags: 64
-      });
-    } catch (error) {
-      console.error('Could not send staff permission notice:', error);
-    }
-    return;
-  }
-
-  if (action === 'maint_cancel') {
-    try {
-      await interaction.message.edit({
-        content: 'Maintenance change cancelled. Nothing was changed.',
-        components: []
-      });
-    } catch (error) {
-      console.error('Could not update cancelled confirmation:', error);
-    }
-    return;
-  }
-
-  const enabled = action === 'maint_enable';
-
-  try {
-    if (!databaseReady || !stateCollection) {
-      throw new Error('Database is not ready');
-    }
-
-    await stateCollection.updateOne(
-      { _id: 'maintenance' },
+  client.user.setPresence({
+    activities: [
       {
-        $set: {
-          data: { enabled },
-          updatedAt: new Date()
-        }
-      },
-      { upsert: true }
-    );
+        name: statusText,
+        type: ActivityType.Playing
+      }
+    ],
+    status: maintenanceMode ? 'idle' : 'online'
+  });
 
-    // Update the in-memory state after MongoDB saves successfully.
-    maintenanceMode = enabled;
+  presenceIndex++;
+}
 
-    await logAction(
-      interaction.guild,
-      enabled ? 'Maintenance Enabled' : 'Maintenance Disabled',
-      `${enabled ? 'Enabled' : 'Disabled'} by ${interaction.user.tag}`
-    );
+async function checkMonthlyReset() {
+  if (!databaseReady) return;
 
-    await interaction.message.edit({
-      content: enabled
-        ? 'Maintenance mode is now **ENABLED**. Regular members will receive the maintenance notice when they run bot commands.'
-        : 'Maintenance mode is now **DISABLED**. Regular members can use bot commands again.',
-      components: []
-    });
-  } catch (error) {
-    console.error('Could not update maintenance mode:', error);
+  const currentMonth = monthKey();
+  const savedMonth = armies._system?.month || currentMonth;
 
-    try {
-      await interaction.followUp({
-        content:
-          'I could not update maintenance mode because saving to MongoDB failed. Check the Render logs.',
-        flags: 64
-      });
-    } catch (followUpError) {
-      console.error(
-        'Could not send maintenance error notice:',
-        followUpError
-      );
-    }
+  if (savedMonth === currentMonth) return;
+
+  // Save each army's final score for the previous month.
+  if (!armies._system.history) {
+    armies._system.history = {};
   }
-});
 
+  armies._system.history[savedMonth] = {};
 
-/* =========================
-   MEMBER LOGGING
-   ========================= */
+  for (const [name, army] of armyEntries()) {
+    armies._system.history[savedMonth][name] =
+      Number(army.points || 0);
+  }
 
-client.on('guildMemberAdd', member => {
-  logAction(
-    member.guild,
-    'Member Joined',
-    `**User:** ${member.user.tag}\n**ID:** ${member.id}`
+  // Keep only the most recent 12 monthly snapshots.
+  const historyMonths = Object.keys(armies._system.history).sort();
+
+  while (historyMonths.length > 12) {
+    const oldestMonth = historyMonths.shift();
+    delete armies._system.history[oldestMonth];
+  }
+
+  // Reset registered armies to the starting score.
+  for (const [, army] of armyEntries()) {
+    army.points = 1000;
+  }
+
+  armies._system.month = currentMonth;
+
+  await saveArmies();
+
+  console.log(
+    `Monthly scores reset. Saved leaderboard for ${savedMonth}.`
   );
-});
+}
 
-client.on('guildMemberRemove', member => {
-  logAction(
-    member.guild,
-    'Member Left',
-    `**User:** ${member.user.tag}\n**ID:** ${member.id}`
-  );
+async function startBot() {
+  try {
+    console.log('Connecting to MongoDB...');
+
+    await mongoClient.connect();
+
+    database = mongoClient.db();
+    stateCollection = database.collection('botState');
+    newsCollection = database.collection('news');
+
+    await loadDatabaseData();
+
+    console.log('MongoDB connected. Map and armies loaded.');
+  } catch (error) {
+    console.error('MongoDB startup error:', error);
+
+    // Keep the API process alive so Render logs remain available.
+    // Commands requiring the database will report that it is loading.
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Website API listening on port ${PORT}.`);
+  });
+
+  const token = process.env.DISCORD_TOKEN;
+
+  if (!token) {
+    console.error(
+      'ERROR: DISCORD_TOKEN is missing from Render environment variables.'
+    );
+    return;
+  }
+
+  try {
+    await client.login(token);
+  } catch (error) {
+    console.error('Discord login failed:', error);
+  }
+}
+
+client.once('ready', async () => {
+  console.log(`Discord connected as ${client.user.tag}.`);
+  console.log(`Maintenance mode: ${maintenanceMode ? 'ON' : 'OFF'}`);
+
+  updateBotPresence();
+
+  setInterval(updateBotPresence, 60 * 1000);
+
+  try {
+    await checkMonthlyReset();
+  } catch (error) {
+    console.error('Monthly reset check failed:', error);
+  }
+
+  // Check for a month change periodically.
+  setInterval(async () => {
+    try {
+      await checkMonthlyReset();
+    } catch (error) {
+      console.error('Monthly reset error:', error);
+    }
+  }, 60 * 60 * 1000);
 });
 
 client.on('error', error => {
   console.error('Discord client error:', error);
 });
 
+client.on('shardError', error => {
+  console.error('Discord connection error:', error);
+});
+
 process.on('unhandledRejection', error => {
   console.error('Unhandled promise rejection:', error);
 });
 
-/* =========================
-   BOT STATUS
-   ========================= */
-
-client.once('ready', () => {
-  console.log(`Logged in as ${client.user.tag}`);
-
-  const statuses = [
-    'Club Penguin 24/7',
-    'Join CP 24/7 now!',
-    INVITE_LINK
-  ];
-
-  let i = 0;
-
-  client.user.setActivity(statuses[0], {
-    type: ActivityType.Playing
-  });
-
-  setInterval(() => {
-    if (client.user) {
-      i = (i + 1) % statuses.length;
-
-      client.user.setActivity(statuses[i], {
-        type: ActivityType.Playing
-      });
-    }
-  }, 30000);
+process.on('uncaughtException', error => {
+  console.error('Uncaught exception:', error);
 });
 
+startBot();
+
 /* =========================
-   STARTUP
-   ========================= */
-
-(async () => {
-  try {
-    await connectDatabase();
-
-    if (!process.env.DISCORD_TOKEN) {
-      throw new Error(
-        'DISCORD_TOKEN is missing in Render environment variables'
-      );
-    }
-
-    await client.login(process.env.DISCORD_TOKEN);
-
-    // Check for monthly score reset after database startup.
-    await maybeRollMonth();
-    setInterval(() => {
-      maybeRollMonth().catch(error => {
-        console.error('Monthly score reset failed:', error);
-      });
-    }, 60 * 60 * 1000);
-  } catch (error) {
-    console.error('Startup failed:', error);
-    process.exitCode = 1;
-  }
-})();
+   END OF INDEX.JS
+========================= */
