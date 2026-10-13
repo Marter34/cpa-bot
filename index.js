@@ -358,13 +358,10 @@ async function logAction(guild, title, description) {
    WEBSITE STAFF AUTH
    ========================= */
 
+
 async function verifyWebsiteManager(req, res) {
   const supabaseUrl = process.env.SUPABASE_URL;
   const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const authorization = req.headers.authorization || '';
-  const accessToken = authorization.startsWith('Bearer ')
-    ? authorization.slice(7)
-    : '';
 
   if (!supabaseUrl || !secretKey) {
     res.status(503).json({
@@ -373,6 +370,106 @@ async function verifyWebsiteManager(req, res) {
     });
     return null;
   }
+
+  const authorization = req.headers.authorization || '';
+  const accessToken = authorization.startsWith('Bearer ')
+    ? authorization.slice(7)
+    : '';
+
+  if (!accessToken) {
+    res.status(401).json({
+      success: false,
+      error: 'Please sign in first.'
+    });
+    return null;
+  }
+
+  try {
+    const userResponse = await fetch(
+      `${supabaseUrl}/auth/v1/user`,
+      {
+        headers: {
+          apikey: secretKey,
+          Authorization: `Bearer ${accessToken}`
+        }
+      }
+    );
+
+    if (!userResponse.ok) {
+      res.status(401).json({
+        success: false,
+        error: 'Your session is invalid or expired. Please sign in again.'
+      });
+      return null;
+    }
+
+    const user = await userResponse.json();
+
+    const staffUrl = new URL(
+      `${supabaseUrl}/rest/v1/staff_members`
+    );
+
+    staffUrl.searchParams.set(
+      'select',
+      'user_id,display_name,role,active'
+    );
+    staffUrl.searchParams.set('user_id', `eq.${user.id}`);
+    staffUrl.searchParams.set('active', 'eq.true');
+    staffUrl.searchParams.set('limit', '1');
+
+    const staffResponse = await fetch(staffUrl, {
+      headers: {
+        apikey: secretKey,
+        Authorization: `Bearer ${secretKey}`
+      }
+    });
+
+    if (!staffResponse.ok) {
+      throw new Error('Could not check staff permissions.');
+    }
+
+    const staffRows = await staffResponse.json();
+    const staff = staffRows[0];
+
+    const role = String(staff?.role || '')
+      .trim()
+      .toLowerCase();
+
+    const canManage =
+      staff &&
+      staff.active === true &&
+      [
+        'chief executive producer',
+        'head officer'
+      ].includes(role);
+
+    if (!canManage) {
+      res.status(403).json({
+        success: false,
+        error: 'Only authorized senior staff can manage the map and armies.'
+      });
+      return null;
+    }
+
+    return {
+      id: user.id,
+      name: staff.display_name || user.email || 'Staff member',
+      role: staff.role
+    };
+  } catch (error) {
+    console.error('Website staff verification failed:', error);
+
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        error: 'Could not verify staff permissions.'
+      });
+    }
+
+    return null;
+  }
+}
+
 
   if (!accessToken) {
     res.status(401).json({
