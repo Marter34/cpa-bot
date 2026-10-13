@@ -559,14 +559,19 @@ async function verifyWebsiteManager(req, res) {
 }
 
 
+
 async function getScheduledInvasions() {
   const supabaseUrl = process.env.SUPABASE_URL;
   const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  if (!supabaseUrl || !secretKey) return [];
+  if (!supabaseUrl || !secretKey) {
+    return [];
+  }
 
   try {
-    const eventsUrl = new URL(`${supabaseUrl}/rest/v1/events`);
+    const eventsUrl = new URL(
+      `${supabaseUrl}/rest/v1/events`
+    );
 
     eventsUrl.searchParams.set(
       'select',
@@ -583,7 +588,9 @@ async function getScheduledInvasions() {
     });
 
     if (!response.ok) {
-      throw new Error(`Supabase events returned ${response.status}`);
+      throw new Error(
+        `Supabase events returned ${response.status}`
+      );
     }
 
     const events = await response.json();
@@ -602,10 +609,14 @@ async function getScheduledInvasions() {
       );
     });
   } catch (error) {
-    console.error('Could not load scheduled invasions:', error.message);
+    console.error(
+      'Could not load scheduled invasions:',
+      error.message
+    );
     return [];
   }
 }
+  
 
 
 /* =========================
