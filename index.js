@@ -515,7 +515,8 @@ async function getScheduledInvasions() {
    WEBSITE API
    ========================= */
 
-app.get('/api/map', (_req, res) => {
+
+app.get('/api/map', async (_req, res) => {
   if (!databaseReady) {
     return res.status(503).json({
       success: false,
@@ -523,23 +524,55 @@ app.get('/api/map', (_req, res) => {
     });
   }
 
-  res.json({
+  let invasions = [];
+
+  try {
+    const supabaseUrl = process.env.SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (supabaseUrl && serviceKey) {
+      const params = new URLSearchParams({
+        select: 'event_type,title,attacking_army,defending_army,target_server,event_time,description,status',
+        event_type: 'ilike.*invasion*',
+        status: 'in.(approved,accepted,scheduled)',
+        event_time: `gte.${new Date().toISOString()}`,
+        order: 'event_time.asc'
+      });
+
+      const response = await fetch(
+        `${supabaseUrl}/rest/v1/events?${params.toString()}`,
+        {
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`
+          }
+        }
+      );
+
+      if (response.ok) {
+        invasions = await response.json();
+      } else {
+        console.error(
+          'Could not load scheduled invasions:',
+          await response.text()
+        );
+      }
+    }
+  } catch (error) {
+    console.error('Scheduled invasions API failed:', error);
+  }
+
+  return res.json({
     success: true,
     servers: SERVERS.map(name => ({
       name,
       owner: map[name] || 'Freeland'
     })),
-    map
+    map,
+    invasions
   });
 });
 
-app.get('/api/armies', (_req, res) => {
-  if (!databaseReady) {
-    return res.status(503).json({
-      success: false,
-      error: 'Database is still starting'
-    });
-  }
 
   res.json({
     success: true,
