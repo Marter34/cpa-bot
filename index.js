@@ -76,6 +76,7 @@ const app = express();
 app.disable('x-powered-by');
 
 // Allow the GitHub Pages website to access the API.
+
 app.use((req, res, next) => {
   const allowedOrigins = [
     'https://marter34.github.io'
@@ -88,8 +89,14 @@ app.use((req, res, next) => {
   }
 
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader(
+    'Access-Control-Allow-Methods',
+    'GET, POST, PATCH, DELETE, OPTIONS'
+  );
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization'
+  );
 
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
@@ -97,6 +104,7 @@ app.use((req, res, next) => {
 
   next();
 });
+
 
 app.use(express.json());
 
