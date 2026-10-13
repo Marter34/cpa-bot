@@ -582,7 +582,6 @@ app.get('/api/map', async (_req, res) => {
       land: data.land || []
     }))
   });
-});
 
 app.get('/api/news', async (_req, res) => {
   if (!databaseReady) {
