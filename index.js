@@ -462,6 +462,55 @@ async function verifyWebsiteManager(req, res) {
 }
 
 
+async function getScheduledInvasions() {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const secretKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!supabaseUrl || !secretKey) return [];
+
+  try {
+    const eventsUrl = new URL(`${supabaseUrl}/rest/v1/events`);
+
+    eventsUrl.searchParams.set(
+      'select',
+      'id,event_type,title,attacking_army,defending_army,target_server,event_time,description,status'
+    );
+    eventsUrl.searchParams.set('order', 'event_time.asc');
+    eventsUrl.searchParams.set('limit', '100');
+
+    const response = await fetch(eventsUrl, {
+      headers: {
+        apikey: secretKey,
+        Authorization: `Bearer ${secretKey}`
+      }
+    });
+
+    if (!response.ok) {
+      throw new Error(`Supabase events returned ${response.status}`);
+    }
+
+    const events = await response.json();
+    const now = Date.now();
+
+    return events.filter(event => {
+      const status = String(event.status || '').toLowerCase();
+      const type = String(event.event_type || '').toLowerCase();
+      const time = new Date(event.event_time).getTime();
+
+      return (
+        ['approved', 'accepted', 'scheduled'].includes(status) &&
+        type.includes('invasion') &&
+        Number.isFinite(time) &&
+        time >= now
+      );
+    });
+  } catch (error) {
+    console.error('Could not load scheduled invasions:', error.message);
+    return [];
+  }
+}
+
+
 /* =========================
    WEBSITE API
    ========================= */
