@@ -1620,17 +1620,29 @@ async function startBot() {
     return;
   }
 
-  // Connect the Discord bot.
+  // Connect the Discord bot and diagnose a stalled login.
   try {
     console.log('[DISCORD] Attempting Discord login...');
 
+    const loginTimeout = setTimeout(() => {
+      console.error(
+        '[DISCORD] Login is still pending after 30 seconds.'
+      );
+      console.error(
+        '[DISCORD] Check the Discord Gateway connection and Render network logs.'
+      );
+    }, 30000);
+
+    loginTimeout.unref();
+
     await client.login(token);
 
+    clearTimeout(loginTimeout);
     console.log('[DISCORD] Login request completed.');
   } catch (error) {
     console.error('[DISCORD] LOGIN FAILED:', error);
   }
-}
+
 
 client.once('ready', async () => {
   console.log(`[DISCORD] Successfully logged in as ${client.user.tag}.`);
