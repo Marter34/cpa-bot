@@ -1567,13 +1567,32 @@ function updateBotPresence() {
   presenceIndex++;
 }
 
+
 /* =====================================================
-   18. STARTUP
+   18. STARTUP — DIAGNOSTIC VERSION
 ===================================================== */
 
 async function startBot() {
+  console.log('[STARTUP] Starting Club Penguin 24/7...');
+  console.log('[STARTUP] Node.js:', process.version);
+  console.log('[STARTUP] Discord token configured:', Boolean(
+    process.env.DISCORD_TOKEN &&
+    process.env.DISCORD_TOKEN.trim()
+  ));
+
+  // Start the API independently so it remains available
+  // even if Discord login encounters a problem.
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[API] Listening on port ${PORT}.`);
+  });
+
+  server.on('error', error => {
+    console.error('[API] Server error:', error);
+  });
+
+  // Connect to MongoDB.
   try {
-    console.log('Connecting to MongoDB...');
+    console.log('[DATABASE] Connecting to MongoDB...');
 
     await mongoClient.connect();
 
@@ -1583,30 +1602,42 @@ async function startBot() {
 
     await loadDatabaseData();
 
-    console.log('MongoDB connected.');
+    console.log('[DATABASE] MongoDB connected and data loaded.');
   } catch (error) {
-    console.error('MongoDB startup error:', error);
+    console.error('[DATABASE] Startup error:', error);
+    console.error(
+      '[DATABASE] The API will stay running, but database features may not work.'
+    );
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`API listening on port ${PORT}.`);
-  });
+  // Validate the Discord token configuration.
+  const token = process.env.DISCORD_TOKEN?.trim();
 
-  if (!process.env.DISCORD_TOKEN) {
-    console.error('ERROR: DISCORD_TOKEN is missing.');
+  if (!token) {
+    console.error(
+      '[DISCORD] ERROR: DISCORD_TOKEN is missing or empty in Render Environment.'
+    );
     return;
   }
 
+  // Connect the Discord bot.
   try {
-    await client.login(process.env.DISCORD_TOKEN);
+    console.log('[DISCORD] Attempting Discord login...');
+
+    await client.login(token);
+
+    console.log('[DISCORD] Login request completed.');
   } catch (error) {
-    console.error('Discord login error:', error);
+    console.error('[DISCORD] LOGIN FAILED:', error);
   }
 }
 
 client.once('ready', async () => {
-  console.log(`Discord connected as ${client.user.tag}.`);
-  console.log(`Maintenance mode: ${maintenanceMode ? 'ON' : 'OFF'}`);
+  console.log(`[DISCORD] Successfully logged in as ${client.user.tag}.`);
+  console.log(`[DISCORD] Bot user ID: ${client.user.id}`);
+  console.log(
+    `[DISCORD] Maintenance mode: ${maintenanceMode ? 'ON' : 'OFF'}`
+  );
 
   updateBotPresence();
   setInterval(updateBotPresence, 60 * 1000);
@@ -1614,27 +1645,50 @@ client.once('ready', async () => {
   try {
     await checkMonthlyReset();
   } catch (error) {
-    console.error('Monthly reset error:', error);
+    console.error('[SCORES] Monthly reset error:', error);
   }
 
   setInterval(async () => {
     try {
       await checkMonthlyReset();
     } catch (error) {
-      console.error('Monthly reset error:', error);
+      console.error('[SCORES] Monthly reset error:', error);
     }
   }, 60 * 60 * 1000);
 });
 
-client.on('error', error => console.error('Discord client error:', error));
-client.on('shardError', error => console.error('Discord shard error:', error));
+client.on('error', error => {
+  console.error('[DISCORD] Client error:', error);
+});
+
+client.on('shardError', error => {
+  console.error('[DISCORD] Gateway shard error:', error);
+});
+
+client.on('shardDisconnect', (event, shardId) => {
+  console.warn(
+    `[DISCORD] Shard ${shardId} disconnected. Code: ${event.code}`
+  );
+});
+
+client.on('shardReconnecting', shardId => {
+  console.log(`[DISCORD] Shard ${shardId} reconnecting...`);
+});
+
+client.on('shardResume', (shardId, replayedEvents) => {
+  console.log(
+    `[DISCORD] Shard ${shardId} resumed. Replayed events: ${replayedEvents}`
+  );
+});
 
 process.on('unhandledRejection', error => {
-  console.error('Unhandled promise rejection:', error);
+  console.error('[PROCESS] Unhandled promise rejection:', error);
 });
 
 process.on('uncaughtException', error => {
-  console.error('Uncaught exception:', error);
+  console.error('[PROCESS] Uncaught exception:', error);
 });
 
-startBot();
+startBot().catch(error => {
+  console.error('[STARTUP] Fatal startup error:', error);
+});
