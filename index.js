@@ -1568,20 +1568,20 @@ function updateBotPresence() {
 }
 
 
+
 /* =====================================================
-   18. STARTUP — DIAGNOSTIC VERSION
+   18. STARTUP — CORRECTED VERSION
 ===================================================== */
 
 async function startBot() {
   console.log('[STARTUP] Starting Club Penguin 24/7...');
   console.log('[STARTUP] Node.js:', process.version);
-  console.log('[STARTUP] Discord token configured:', Boolean(
-    process.env.DISCORD_TOKEN &&
-    process.env.DISCORD_TOKEN.trim()
-  ));
+  console.log(
+    '[STARTUP] Discord token configured:',
+    Boolean(process.env.DISCORD_TOKEN?.trim())
+  );
 
-  // Start the API independently so it remains available
-  // even if Discord login encounters a problem.
+  // Start the API.
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[API] Listening on port ${PORT}.`);
   });
@@ -1605,22 +1605,19 @@ async function startBot() {
     console.log('[DATABASE] MongoDB connected and data loaded.');
   } catch (error) {
     console.error('[DATABASE] Startup error:', error);
-    console.error(
-      '[DATABASE] The API will stay running, but database features may not work.'
-    );
   }
 
-  // Validate the Discord token configuration.
+  // Check the Discord token.
   const token = process.env.DISCORD_TOKEN?.trim();
 
   if (!token) {
     console.error(
-      '[DISCORD] ERROR: DISCORD_TOKEN is missing or empty in Render Environment.'
+      '[DISCORD] ERROR: DISCORD_TOKEN is missing in Render Environment.'
     );
     return;
   }
 
-  // Connect the Discord bot and diagnose a stalled login.
+  // Log in to Discord.
   try {
     console.log('[DISCORD] Attempting Discord login...');
 
@@ -1628,12 +1625,7 @@ async function startBot() {
       console.error(
         '[DISCORD] Login is still pending after 30 seconds.'
       );
-      console.error(
-        '[DISCORD] Check the Discord Gateway connection and Render network logs.'
-      );
     }, 30000);
-
-    loginTimeout.unref();
 
     await client.login(token);
 
@@ -1642,8 +1634,9 @@ async function startBot() {
   } catch (error) {
     console.error('[DISCORD] LOGIN FAILED:', error);
   }
+}
 
-
+// Discord becomes ready after a successful Gateway connection.
 client.once('ready', async () => {
   console.log(`[DISCORD] Successfully logged in as ${client.user.tag}.`);
   console.log(`[DISCORD] Bot user ID: ${client.user.id}`);
@@ -1652,6 +1645,7 @@ client.once('ready', async () => {
   );
 
   updateBotPresence();
+
   setInterval(updateBotPresence, 60 * 1000);
 
   try {
@@ -1701,8 +1695,7 @@ process.on('uncaughtException', error => {
   console.error('[PROCESS] Uncaught exception:', error);
 });
 
-  } catch (error) {
-    console.error('[DISCORD] LOGIN FAILED:', error);
-  }
-} // Closes startBot()
+// Start the application.
+startBot().catch(error => {
+  console.error('[STARTUP] Fatal startup error:', error);
 });
