@@ -1701,6 +1701,8 @@ process.on('uncaughtException', error => {
   console.error('[PROCESS] Uncaught exception:', error);
 });
 
-startBot().catch(error => {
-  console.error('[STARTUP] Fatal startup error:', error);
+  } catch (error) {
+    console.error('[DISCORD] LOGIN FAILED:', error);
+  }
+} // Closes startBot()
 });
