@@ -85,7 +85,7 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
 app.use((req, res, next) => {
-  const allowedOrigins = ['https://marter34.github.io'];
+  const allowedOrigins = ['https://club-penguin-warground.pages.dev'];
   const origin = req.headers.origin;
 
   if (allowedOrigins.includes(origin)) {
