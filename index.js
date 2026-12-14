@@ -22,6 +22,10 @@ const STAFF_ROLE_ID = process.env.STAFF_ROLE_ID || '1554986440302133268';
 const EDITOR_ROLE_ID = process.env.EDITOR_ROLE_ID || '1554994344560164865';
 
 const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || '';
+// Optional separate channels. Each falls back to LOG_CHANNEL_ID.
+const COMMAND_LOG_CHANNEL_ID = process.env.COMMAND_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
+const ERROR_LOG_CHANNEL_ID = process.env.ERROR_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
+const SERVER_LOG_CHANNEL_ID = process.env.SERVER_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
 const INVASION_CHANNEL_ID = process.env.INVASION_CHANNEL_ID || '';
 
 const INVITE_LINK = process.env.INVITE_LINK || 'https://discord.gg/dy26j5aqvA';
@@ -74,9 +78,13 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildModeration,
+    GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.DirectMessages
   ],
-  partials: [Partials.Channel]
+  // Partials let deletes, edits and leaves be logged even when the bot
+  // had not cached the message or member (for example after a restart).
+  partials: [Partials.Channel, Partials.Message, Partials.GuildMember]
 });
 
 const app = express();
@@ -354,6 +362,57 @@ async function logAction(guild, text) {
   }
 }
 
+const COMMANDS = new Set([
+  'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
+  'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'points', 'battle', 'tournament', 'invasion', 'add', 'promote', 'demote',
+  'warn', 'kick', 'ban'
+]);
+
+async function sendLog(channelId, color, text) {
+  try {
+    if (!channelId || !client.isReady()) return;
+
+    const channel = await client.channels.fetch(channelId);
+
+    if (!channel?.isTextBased()) return;
+
+    await channel.send({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(color)
+          .setDescription(text.slice(0, 4000))
+          .setTimestamp()
+      ]
+    });
+  } catch (error) {
+    // Console only, so a broken log channel cannot cause a logging loop.
+    console.error('Logging error:', error);
+  }
+}
+
+// Keeps secrets out of anything posted to Discord.
+function redact(text) {
+  return [
+    process.env.DISCORD_TOKEN?.trim(),
+    DATABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY
+  ]
+    .filter(Boolean)
+    .reduce((result, secret) => result.split(secret).join('[hidden]'), text);
+}
+
+// Prints an error to the console and posts a short version to Discord.
+function logError(context, error) {
+  console.error(`${context}:`, error);
+
+  return sendLog(
+    ERROR_LOG_CHANNEL_ID,
+    '#e74c3c',
+    `**${context}**\n${redact(String(error?.message || error)).slice(0, 1500)}`
+  );
+}
+
 /* =========================================
    DATABASE
 ========================================= */
@@ -521,7 +580,7 @@ async function getScheduledInvasions() {
 
     return await response.json();
   } catch (error) {
-    console.error('Invasion loading error:', error);
+    logError('Invasion loading error', error);
     return [];
   }
 }
@@ -651,7 +710,7 @@ app.get('/api/events', async (_req, res) => {
       events
     });
   } catch (error) {
-    console.error('Events API error:', error);
+    logError('Events API error', error);
 
     res.status(500).json({
       success: false,
@@ -680,7 +739,7 @@ app.get('/api/news', async (_req, res) => {
       news
     });
   } catch (error) {
-    console.error('News API error:', error);
+    logError('News API error', error);
 
     res.status(500).json({
       success: false,
@@ -739,6 +798,169 @@ async function sendHelp(message) {
 
   await message.reply({ embeds: [embed] });
 }
+
+/* =========================================
+   SERVER LOGS
+========================================= */
+
+// Posts only events from the server that owns the log channel, so activity
+// in other servers is never copied into it.
+async function serverLog(guild, color, text) {
+  try {
+    if (!guild || !SERVER_LOG_CHANNEL_ID) return;
+
+    const channel = guild.channels.cache.get(SERVER_LOG_CHANNEL_ID);
+
+    if (!channel?.isTextBased()) return;
+
+    await channel.send({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(color)
+          .setDescription(text.slice(0, 4000))
+          .setTimestamp()
+      ]
+    });
+  } catch (error) {
+    console.error('Logging error:', error);
+  }
+}
+
+function userLabel(user) {
+  return user ? `${user.tag} (<@${user.id}>)` : 'Unknown user';
+}
+
+function quote(message) {
+  const text = message.content || '';
+  const files = [...(message.attachments?.values() || [])].map(file => file.name);
+
+  return [
+    text ? text.slice(0, 1500) : '*(no text)*',
+    files.length ? `Attachments: ${files.join(', ').slice(0, 200)}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+client.on('guildMemberAdd', member => serverLog(
+  member.guild,
+  '#2ecc71',
+  `**Member joined:** ${userLabel(member.user)}\nAccount created <t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`
+));
+
+client.on('guildMemberRemove', member => serverLog(
+  member.guild,
+  '#e67e22',
+  `**Member left:** ${userLabel(member.user)}`
+));
+
+client.on('guildBanAdd', ban => serverLog(
+  ban.guild,
+  '#e74c3c',
+  `**Member banned:** ${userLabel(ban.user)}`
+));
+
+client.on('guildBanRemove', ban => serverLog(
+  ban.guild,
+  '#2ecc71',
+  `**Member unbanned:** ${userLabel(ban.user)}`
+));
+
+client.on('messageDelete', message => {
+  if (message.author?.bot) return;
+
+  return serverLog(
+    message.guild,
+    '#e74c3c',
+    message.partial
+      ? `**Message deleted** in <#${message.channelId}>\n*Sent before the bot last started, or no longer cached, so the author and text are unavailable.*`
+      : `**Message deleted** in <#${message.channelId}>\nAuthor: ${userLabel(message.author)}\n${quote(message)}`
+  );
+});
+
+client.on('messageDeleteBulk', (messages, channel) => serverLog(
+  channel.guild,
+  '#e74c3c',
+  `**${messages.size} messages bulk deleted** in <#${channel.id}>`
+));
+
+client.on('messageUpdate', async (before, after) => {
+  try {
+    // Discord also sends this for link previews and pins; skip those.
+    if (!after.editedTimestamp) return;
+    if (!before.partial && before.content === after.content) return;
+
+    const message = after.partial ? await after.fetch() : after;
+
+    if (message.author?.bot) return;
+
+    await serverLog(
+      message.guild,
+      '#f1c40f',
+      `**Message edited** in <#${message.channelId}> ([jump](${message.url}))\nAuthor: ${userLabel(message.author)}\n**Before:** ${before.partial ? '*unavailable*' : quote(before)}\n**After:** ${quote(message)}`
+    );
+  } catch (error) {
+    logError('Message edit logging error', error);
+  }
+});
+
+client.on('guildMemberUpdate', (before, after) => {
+  // Without the old member there is nothing to compare against.
+  if (before.partial) return;
+
+  const changes = [];
+
+  if (before.nickname !== after.nickname) {
+    changes.push(`Nickname: ${before.nickname || '*none*'} → ${after.nickname || '*none*'}`);
+  }
+
+  const added = after.roles.cache.filter(role => !before.roles.cache.has(role.id));
+  const removed = before.roles.cache.filter(role => !after.roles.cache.has(role.id));
+
+  if (added.size) changes.push(`Roles added: ${added.map(role => role.name).join(', ')}`);
+  if (removed.size) changes.push(`Roles removed: ${removed.map(role => role.name).join(', ')}`);
+
+  if (before.communicationDisabledUntilTimestamp !== after.communicationDisabledUntilTimestamp) {
+    changes.push(after.isCommunicationDisabled()
+      ? `Timed out until <t:${Math.floor(after.communicationDisabledUntilTimestamp / 1000)}:f>`
+      : 'Timeout removed');
+  }
+
+  if (!changes.length) return;
+
+  return serverLog(
+    after.guild,
+    '#9b59b6',
+    `**Member updated:** ${userLabel(after.user)}\n${changes.join('\n')}`
+  );
+});
+
+client.on('channelCreate', channel => serverLog(
+  channel.guild, '#2ecc71', `**Channel created:** ${channel.name}`
+));
+
+client.on('channelDelete', channel => serverLog(
+  channel.guild, '#e74c3c', `**Channel deleted:** ${channel.name}`
+));
+
+client.on('roleCreate', role => serverLog(
+  role.guild, '#2ecc71', `**Role created:** ${role.name}`
+));
+
+client.on('roleDelete', role => serverLog(
+  role.guild, '#e74c3c', `**Role deleted:** ${role.name}`
+));
+
+client.on('voiceStateUpdate', (before, after) => {
+  // Ignore mute, deafen and streaming changes.
+  if (before.channelId === after.channelId) return;
+
+  const who = userLabel(after.member?.user);
+  let text = `**Voice:** ${who} moved from <#${before.channelId}> to <#${after.channelId}>`;
+
+  if (!before.channelId) text = `**Voice:** ${who} joined <#${after.channelId}>`;
+  if (!after.channelId) text = `**Voice:** ${who} left <#${before.channelId}>`;
+
+  return serverLog(after.guild, '#3498db', text);
+});
 
 /* =========================================
    INVASION APPROVAL BUTTONS
@@ -824,7 +1046,7 @@ client.on('interactionCreate', async interaction => {
   try {
     await handleInvasionButton(interaction);
   } catch (error) {
-    console.error('Invasion button error:', error);
+    logError('Invasion button error', error);
 
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
@@ -858,6 +1080,16 @@ client.on('messageCreate', async message => {
       : content.slice(firstSpace + 1);
 
     const args = parseArguments(rawArgs);
+
+    // Logs every known command, including ones that are then refused.
+    // Arguments are left out to keep the log short.
+    if (COMMANDS.has(command)) {
+      sendLog(
+        COMMAND_LOG_CHANNEL_ID,
+        '#95a5a6',
+        `${message.author.tag} used \`!${command}\` in <#${message.channel.id}>.`
+      );
+    }
 
     if (!canUseBot(message.member)) {
       return message.reply(
@@ -2021,7 +2253,7 @@ client.on('messageCreate', async message => {
     }
 
   } catch (error) {
-    console.error('Discord command error:', error);
+    logError('Discord command error', error);
 
     if (message.channel?.isTextBased()) {
       await message.reply(
@@ -2141,32 +2373,32 @@ client.once('ready', async () => {
   try {
     await checkMonthlyReset();
   } catch (error) {
-    console.error('[SCORES] Monthly reset error:', error);
+    logError('Monthly reset error', error);
   }
 
   setInterval(async () => {
     try {
       await checkMonthlyReset();
     } catch (error) {
-      console.error('[SCORES] Monthly reset error:', error);
+      logError('Monthly reset error', error);
     }
   }, 60 * 60 * 1000);
 });
 
 client.on('error', error =>
-  console.error('[DISCORD] Client error:', error)
+  logError('Discord client error', error)
 );
 
 client.on('shardError', error =>
-  console.error('[DISCORD] Shard error:', error)
+  logError('Discord shard error', error)
 );
 
 process.on('unhandledRejection', error => {
-  console.error('[PROCESS] Unhandled promise rejection:', error);
+  logError('Unhandled promise rejection', error);
 });
 
 process.on('uncaughtException', error => {
-  console.error('[PROCESS] Uncaught exception:', error);
+  logError('Uncaught exception', error);
 });
 
 startBot().catch(error => {
