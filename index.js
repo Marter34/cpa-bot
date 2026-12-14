@@ -365,7 +365,7 @@ async function logAction(guild, text) {
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
-  'points', 'battle', 'tournament', 'invasion', 'add', 'promote', 'demote',
+  'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban'
 ]);
 
@@ -511,6 +511,20 @@ async function loadDatabaseData() {
     )
   `;
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS diplomacy (
+      id BIGSERIAL PRIMARY KEY,
+      kind TEXT NOT NULL,
+      army_one TEXT NOT NULL,
+      army_two TEXT NOT NULL,
+      terms TEXT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ended_at TIMESTAMPTZ
+    )
+  `;
+
   const rows = await sql`
     SELECT map, armies
     FROM bot_state
@@ -586,6 +600,42 @@ async function getScheduledInvasions() {
 }
 
 /* =========================================
+   WARS AND TREATIES
+========================================= */
+
+async function getActiveDiplomacy() {
+  return sql`
+    SELECT
+      id,
+      kind,
+      army_one AS "armyOne",
+      army_two AS "armyTwo",
+      terms,
+      created_at AS "createdAt"
+    FROM diplomacy
+    WHERE active
+    ORDER BY created_at DESC
+  `;
+}
+
+// Ends the active war or treaty between two armies, in either order.
+async function endDiplomacy(kind, first, second) {
+  const rows = await sql`
+    UPDATE diplomacy
+    SET active = FALSE, ended_at = NOW()
+    WHERE active
+      AND kind = ${kind}
+      AND (
+        (LOWER(army_one) = LOWER(${first}) AND LOWER(army_two) = LOWER(${second})) OR
+        (LOWER(army_one) = LOWER(${second}) AND LOWER(army_two) = LOWER(${first}))
+      )
+    RETURNING id
+  `;
+
+  return rows.length > 0;
+}
+
+/* =========================================
    PUBLIC WEBSITE API — READ ONLY
 ========================================= */
 
@@ -614,10 +664,21 @@ app.get('/api/map', async (_req, res) => {
     });
   }
 
-  res.json({
+  const response = {
     ...getMapResponse(),
     invasions: await getScheduledInvasions()
-  });
+  };
+
+  // If this lookup fails the map still loads, just without wars.
+  try {
+    const records = await getActiveDiplomacy();
+    response.wars = records.filter(item => item.kind === 'war');
+    response.treaties = records.filter(item => item.kind === 'treaty');
+  } catch (error) {
+    logError('Diplomacy API error', error);
+  }
+
+  res.json(response);
 });
 
 app.get('/api/states', (_req, res) => {
@@ -782,6 +843,9 @@ async function sendHelp(message) {
       '`!tournament "Name" "Army 1" "Army 2"`',
       '`!tournament record "Name" "Winner" "Runner-up"`',
       '`!invasion result "Army" "Target" won|lost`',
+      '`!war declare|end "Army 1" "Army 2"`',
+      '`!treaty sign "Army 1" "Army 2" "Terms"`',
+      '`!treaty end "Army 1" "Army 2"`',
       '`!add event "Name" "Description" "Date" "Time" "Location"`',
       '`!maintenance on|off`',
       '',
@@ -2039,6 +2103,98 @@ client.on('messageCreate', async message => {
 
       return message.reply(
         'Use `!invasion schedule "Army" "Target" "Date" "Time"` or `!invasion result "Army" "Target" won|lost`.'
+      );
+    }
+
+    /* =====================================
+       WARS AND TREATIES
+    ===================================== */
+
+    if (command === 'war' || command === 'treaty') {
+      if (!isHeadOfficer(message.member)) {
+        return message.reply(
+          'Only Head Officers can manage wars and treaties.'
+        );
+      }
+
+      const action = (args[0] || '').toLowerCase();
+      const startAction = command === 'war' ? 'declare' : 'sign';
+      const first = findArmy(args[1]);
+      const second = findArmy(args[2]);
+      const terms = args[3] || '';
+
+      const usage = command === 'war'
+        ? 'Use `!war declare "Army 1" "Army 2"` or `!war end "Army 1" "Army 2"`.'
+        : 'Use `!treaty sign "Army 1" "Army 2" "Terms"` or `!treaty end "Army 1" "Army 2"`.';
+
+      if (![startAction, 'end'].includes(action)) {
+        return message.reply(usage);
+      }
+
+      // Ending uses the typed names, so a removed army can still be cleared.
+      if (action === 'end') {
+        if (!args[1] || !args[2]) return message.reply(usage);
+
+        if (!await endDiplomacy(command, args[1], args[2])) {
+          return message.reply(`No active ${command} between those armies.`);
+        }
+
+        await logAction(
+          message.guild,
+          `${message.author.tag} ended the ${command} between ${args[1]} and ${args[2]}.`
+        );
+
+        return message.reply(
+          `The ${command} between **${args[1]}** and **${args[2]}** has ended.`
+        );
+      }
+
+      if (!first || !second || first === second) {
+        return message.reply(
+          `Both armies must be registered and different. ${usage}`
+        );
+      }
+
+      if (terms.length > 500) {
+        return message.reply('Treaty terms are limited to 500 characters.');
+      }
+
+      const existing = (await getActiveDiplomacy()).find(item =>
+        item.kind === command &&
+        [item.armyOne, item.armyTwo].includes(first) &&
+        [item.armyOne, item.armyTwo].includes(second)
+      );
+
+      if (existing) {
+        return message.reply(`Those armies already have an active ${command}.`);
+      }
+
+      // Signing a treaty ends a war; declaring war breaks a treaty.
+      const other = command === 'war' ? 'treaty' : 'war';
+      const ended = await endDiplomacy(other, first, second);
+
+      await sql`
+        INSERT INTO diplomacy (kind, army_one, army_two, terms, created_by)
+        VALUES (
+          ${command},
+          ${first},
+          ${second},
+          ${command === 'treaty' ? terms : ''},
+          ${message.author.id}
+        )
+      `;
+
+      const summary = command === 'war'
+        ? `**${first}** is now at war with **${second}**.`
+        : `**${first}** and **${second}** signed a treaty.`;
+
+      await logAction(
+        message.guild,
+        `${message.author.tag}: ${summary}`
+      );
+
+      return message.reply(
+        ended ? `${summary} Their ${other} has ended.` : summary
       );
     }
 
