@@ -8,7 +8,8 @@ const {
   ActivityType,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  PermissionFlagsBits
 } = require('discord.js');
 
 const express = require('express');
@@ -22,11 +23,19 @@ const STAFF_ROLE_ID = process.env.STAFF_ROLE_ID || '1554986440302133268';
 const EDITOR_ROLE_ID = process.env.EDITOR_ROLE_ID || '1554994344560164865';
 
 const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || '1556810171416576090';
-// Optional separate channels. Each falls back to LOG_CHANNEL_ID.
 const COMMAND_LOG_CHANNEL_ID = process.env.COMMAND_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
 const ERROR_LOG_CHANNEL_ID = process.env.ERROR_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
 const SERVER_LOG_CHANNEL_ID = process.env.SERVER_LOG_CHANNEL_ID || LOG_CHANNEL_ID;
 const INVASION_CHANNEL_ID = process.env.INVASION_CHANNEL_ID || '';
+
+// ========== JAIL / FILTER SETTINGS ==========
+const JAIL_CHANNEL_ID = process.env.JAIL_CHANNEL_ID || '';
+const JAIL_ROLE_ID = process.env.JAIL_ROLE_ID || '';
+const FREE_CHANNELS = (process.env.FREE_CHANNELS || '')
+  .split(',')
+  .map(id => id.trim())
+  .filter(Boolean);
+const MOD_ROLE_ID = process.env.MOD_ROLE_ID || STAFF_ROLE_ID;
 
 const INVITE_LINK = process.env.INVITE_LINK || 'https://discord.gg/dy26j5aqvA';
 
@@ -41,29 +50,42 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 let maintenanceMode = process.env.MAINTENANCE_MODE === 'true';
 let databaseReady = false;
 
+// ========== BAD WORDS ==========
+const BAD_WORDS = [
+  'damn','dammit','hell','crap','piss','pissed','shit','shitty','bullshit','horseshit','batshit',
+  'dipshit','shithead','shitface','fuck','fucked','fucker','fucking','fuckin','motherfucker',
+  'fuckface','fuckhead','fuckwit','fuckup','fucks','fucksake','clusterfuck','ass','asses',
+  'asshole','assholes','dumbass','jackass','smartass','badass','fatass','lazyass','kissass',
+  'painintheass','arse','arsehole','bastard','bitch','bitches','bitchy','sonofabitch','bitchass',
+  'dick','dicks','dickhead','dickface','dickwad','dickweed','dickless','prick','twat','cunt',
+  'wanker','tosser','bollocks','bugger','pussy','cock','cocksucker','cockhead','cocky','douche',
+  'douchebag','douchecanoe','scumbag','dipstick','asshat','asswipe','dumbfuck','shitbag',
+  'shitstain','jackshit','goddamn','goddammit','damnit','frig','frick','freaking','effing',
+  'motherloving','craphead','dirtbag','sleazebag','pervert','creep','freak','loser','moron',
+  'idiot','imbecile','retard','retarded'
+];
+
+const BAD_WORD_REGEX = new RegExp(
+  `\\b(\( {BAD_WORDS.map(w => w.replace(/[.*+?^ \){}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
+  'gi'
+);
+
+// Spam tracking: userId → array of timestamps
+const recentMessages = new Map();
+const SPAM_WINDOW_MS = 30 * 1000; // 30 seconds
+const SPAM_THRESHOLD = 5;         // 5 messages = jail
+
 const STATES = {
-  'Polar Peak': [
-    'Frosty Falls', 'Penguin Peak', 'Icy Isles', 'Snowdrift', 'Polar Pines'
-  ],
-  'Glacier Grove': [
-    'Crystal Cove', 'Frostbite Bay', 'Winterwood', 'Glacier Grove', 'Arctic Breeze'
-  ],
-  'Frostmore': [
-    'Snowcap', 'Frozen Fjord', 'Chill Valley', 'Icicle Isle', 'Blizzard Bay'
-  ],
-  'Winterwild': [
-    'Frostfall', 'Penguin Pines', 'Snowy Summit', 'Arctic Harbor', 'Crystal Glacier'
-  ],
-  'Northreach': [
-    'Winter Wave', 'Frosty Harbor', 'Icebound', 'Snowstorm', 'Polar Point'
-  ]
+  'Polar Peak': ['Frosty Falls', 'Penguin Peak', 'Icy Isles', 'Snowdrift', 'Polar Pines'],
+  'Glacier Grove': ['Crystal Cove', 'Frostbite Bay', 'Winterwood', 'Glacier Grove', 'Arctic Breeze'],
+  'Frostmore': ['Snowcap', 'Frozen Fjord', 'Chill Valley', 'Icicle Isle', 'Blizzard Bay'],
+  'Winterwild': ['Frostfall', 'Penguin Pines', 'Snowy Summit', 'Arctic Harbor', 'Crystal Glacier'],
+  'Northreach': ['Winter Wave', 'Frosty Harbor', 'Icebound', 'Snowstorm', 'Polar Point']
 };
 
 const LAND_PIECES = Object.values(STATES).flat();
 
-let map = Object.fromEntries(
-  LAND_PIECES.map(piece => [piece, 'Freeland'])
-);
+let map = Object.fromEntries(LAND_PIECES.map(piece => [piece, 'Freeland']));
 
 let armies = {
   _system: {
@@ -82,19 +104,14 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.DirectMessages
   ],
-  // Partials let deletes, edits and leaves be logged even when the bot
-  // had not cached the message or member (for example after a restart).
   partials: [Partials.Channel, Partials.Message, Partials.GuildMember]
 });
 
 const app = express();
-
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
 app.use((req, res, next) => {
-  // Extra websites can be added in Render with the ALLOWED_ORIGINS
-  // environment variable (comma separated), e.g. https://mysite.com
   const allowedOrigins = [
     'https://marter34.github.io',
     ...(process.env.ALLOWED_ORIGINS || '')
@@ -103,8 +120,6 @@ app.use((req, res, next) => {
       .filter(Boolean)
   ];
   const origin = req.headers.origin;
-
-  // Any Cloudflare Pages address (https://something.pages.dev) is allowed.
   const isCloudflarePages =
     typeof origin === 'string' &&
     /^https:\/\/([a-z0-9-]+\.)*pages\.dev$/i.test(origin);
@@ -118,12 +133,11 @@ app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') return res.sendStatus(204);
-
   next();
 });
 
 /* =========================================
-   GENERAL HELPERS
+   HELPERS
 ========================================= */
 
 function monthKey() {
@@ -131,22 +145,16 @@ function monthKey() {
 }
 
 function normalizeArmy(army = {}) {
-  const leaders = Array.isArray(army.leaders)
-    ? army.leaders
-    : [];
-
+  const leaders = Array.isArray(army.leaders) ? army.leaders : [];
   return {
     points: Math.max(0, Number(army.points ?? 1000)),
     land: Array.isArray(army.land) ? army.land : [],
-    color: typeof army.color === 'string' &&
-      /^#[0-9a-fA-F]{6}$/.test(army.color)
+    color: typeof army.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(army.color)
       ? army.color
       : '#3498db',
     link: typeof army.link === 'string' ? army.link : '',
     leaders,
-    leaderId: typeof army.leaderId === 'string'
-      ? army.leaderId
-      : leaders[0] || ''
+    leaderId: typeof army.leaderId === 'string' ? army.leaderId : leaders[0] || ''
   };
 }
 
@@ -157,19 +165,14 @@ function normalizeArmies(saved = {}) {
       history: saved?._system?.history || {}
     }
   };
-
   for (const [name, army] of Object.entries(saved)) {
-    if (name !== '_system') {
-      result[name] = normalizeArmy(army);
-    }
+    if (name !== '_system') result[name] = normalizeArmy(army);
   }
-
   return result;
 }
 
 function findArmy(name) {
   if (!name) return null;
-
   return Object.keys(armies).find(nameKey =>
     nameKey !== '_system' &&
     nameKey.toLowerCase() === String(name).trim().toLowerCase()
@@ -178,7 +181,6 @@ function findArmy(name) {
 
 function findLandPiece(name) {
   if (!name) return null;
-
   return LAND_PIECES.find(piece =>
     piece.toLowerCase() === String(name).trim().toLowerCase()
   ) || null;
@@ -192,9 +194,7 @@ function findArmyLand(name) {
 
 function armyEntries() {
   return Object.entries(armies).filter(([name, army]) =>
-    name !== '_system' &&
-    army &&
-    typeof army === 'object'
+    name !== '_system' && army && typeof army === 'object'
   );
 }
 
@@ -230,20 +230,14 @@ function getStateOwnership() {
   return Object.entries(STATES).map(([name, pieces]) => {
     const owners = pieces.map(piece => map[piece] || 'Freeland');
     const firstOwner = owners[0];
-
     const controlled = firstOwner !== 'Freeland' &&
-      owners.every(owner =>
-        owner.toLowerCase() === firstOwner.toLowerCase()
-      );
-
+      owners.every(owner => owner.toLowerCase() === firstOwner.toLowerCase());
     return {
       name,
       owner: controlled ? firstOwner : null,
       claimed: controlled,
       totalPieces: pieces.length,
-      claimedPieces: owners.filter(owner =>
-        owner.toLowerCase() !== 'freeland'
-      ).length,
+      claimedPieces: owners.filter(owner => owner.toLowerCase() !== 'freeland').length,
       pieces: pieces.map(piece => ({
         name: piece,
         owner: map[piece] || 'Freeland'
@@ -261,16 +255,12 @@ function getMapResponse() {
     land: LAND_PIECES.map(name => ({
       name,
       owner: map[name] || 'Freeland',
-      state: Object.keys(STATES).find(state =>
-        STATES[state].includes(name)
-      )
+      state: Object.keys(STATES).find(state => STATES[state].includes(name))
     })),
     servers: LAND_PIECES.map(name => ({
       name,
       owner: map[name] || 'Freeland',
-      state: Object.keys(STATES).find(state =>
-        STATES[state].includes(name)
-      )
+      state: Object.keys(STATES).find(state => STATES[state].includes(name))
     })),
     map: { ...map }
   };
@@ -283,12 +273,8 @@ function parseArguments(text) {
 }
 
 function armyListText() {
-  const entries = armyEntries().sort((a, b) =>
-    b[1].points - a[1].points
-  );
-
+  const entries = armyEntries().sort((a, b) => b[1].points - a[1].points);
   if (!entries.length) return 'No armies are registered.';
-
   return entries.map(([name, army], index) =>
     `**${index + 1}. ${name}** — ${army.points} points, ${findArmyLand(name).length} land pieces`
   ).join('\n');
@@ -297,19 +283,13 @@ function armyListText() {
 function addArmyPoints(name, amount) {
   const existing = findArmy(name);
   if (!existing) return null;
-
-  armies[existing].points = Math.max(
-    0,
-    Number(armies[existing].points || 0) + amount
-  );
-
+  armies[existing].points = Math.max(0, Number(armies[existing].points || 0) + amount);
   return existing;
 }
 
 function isValidInvite(url) {
   try {
     const parsed = new URL(url);
-
     return (
       parsed.protocol === 'https:' &&
       (
@@ -342,13 +322,8 @@ function getRankings() {
 async function logAction(guild, text) {
   try {
     if (!guild || !LOG_CHANNEL_ID) return;
-
-    const channel = await guild.channels
-      .fetch(LOG_CHANNEL_ID)
-      .catch(() => null);
-
+    const channel = await guild.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
     if (!channel?.isTextBased()) return;
-
     await channel.send({
       embeds: [
         new EmbedBuilder()
@@ -366,22 +341,340 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban'
+  'warn', 'kick', 'ban', 'unjail'
 ]);
 
 async function sendLog(channelId, color, text) {
   try {
     if (!channelId || !client.isReady()) return;
-
     const channel = await client.channels.fetch(channelId);
-
     if (!channel?.isTextBased()) return;
-
     await channel.send({
       embeds: [
         new EmbedBuilder()
           .setColor(color)
           .setDescription(text.slice(0, 4000))
+          .setTimestamp()
+      ]
+    });
+  } catch (error) {
+    console.error('Logging error:', error);
+  }
+}
+
+function redact(text) {
+  return [
+    process.env.DISCORD_TOKEN?.trim(),
+    DATABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY
+  ]
+    .filter(Boolean)
+    .reduce((result, secret) => result.split(secret).join('[hidden]'), text);
+}
+
+function logError(context, error) {
+  console.error(`${context}:`, error);
+  return sendLog(
+    ERROR_LOG_CHANNEL_ID,
+    '#e74c3c',
+    `**\( {context}**\n \){redact(String(error?.message || error)).slice(0, 1500)}`
+  );
+}
+
+/* =========================================
+   JAIL SYSTEM
+========================================= */
+
+async function sendToJail(member, reason = 'Automatic moderation') {
+  if (!member || !JAIL_ROLE_ID || !JAIL_CHANNEL_ID) return false;
+
+  try {
+    // Add jail role
+    if (!member.roles.cache.has(JAIL_ROLE_ID)) {
+      await member.roles.add(JAIL_ROLE_ID, reason);
+    }
+
+    // Try to move them to the jail channel (if they are in a voice channel)
+    // For text, we just restrict via the role
+
+    await logAction(
+      member.guild,
+      `🔒 **${member.user.tag}** was sent to jail.\nReason: ${reason}`
+    );
+
+    // DM the user
+    await member.send(
+      `You have been placed in jail in **${member.guild.name}**.\nReason: ${reason}\nA moderator can release you with \`!unjail @you\`.`
+    ).catch(() => {});
+
+    return true;
+  } catch (error) {
+    logError('Jail error', error);
+    return false;
+  }
+}
+
+async function releaseFromJail(member, moderator) {
+  if (!member || !JAIL_ROLE_ID) return false;
+
+  try {
+    if (member.roles.cache.has(JAIL_ROLE_ID)) {
+      await member.roles.remove(JAIL_ROLE_ID, `Released by ${moderator.user.tag}`);
+    }
+
+    await logAction(
+      member.guild,
+      `🔓 **${member.user.tag}** was released from jail by ${moderator.user.tag}.`
+    );
+
+    await member.send(
+      `You have been released from jail in **${member.guild.name}** by a moderator.`
+    ).catch(() => {});
+
+    return true;
+  } catch (error) {
+    logError('Unjail error', error);
+    return false;
+  }
+}
+
+function containsBadWords(text) {
+  if (!text) return false;
+  return BAD_WORD_REGEX.test(text);
+}
+
+function checkSpam(userId, channelId) {
+  // Only track free channels
+  if (FREE_CHANNELS.length && !FREE_CHANNELS.includes(channelId)) return false;
+
+  const now = Date.now();
+  let timestamps = recentMessages.get(userId) || [];
+
+  // Keep only messages inside the 30-second window
+  timestamps = timestamps.filter(ts => now - ts < SPAM_WINDOW_MS);
+  timestamps.push(now);
+  recentMessages.set(userId, timestamps);
+
+  return timestamps.length >= SPAM_THRESHOLD;
+}
+
+/* =========================================
+   DATABASE (same as original)
+========================================= */
+
+async function saveMap() {
+  await sql`
+    INSERT INTO bot_state (id, map, armies)
+    VALUES (
+      'main',
+      ${JSON.stringify(map)}::jsonb,
+      ${JSON.stringify(armies)}::jsonb
+    )
+    ON CONFLICT (id)
+    DO UPDATE SET
+      map = EXCLUDED.map,
+      armies = EXCLUDED.armies,
+      updated_at = NOW()
+  `;
+}
+
+async function saveArmies() {
+  await saveMap();
+}
+
+function cleanThumbnailUrl(value) {
+  try {
+    const text = String(value || '').trim();
+    if (!text || text.length > 500) return null;
+    const url = new URL(text);
+    if (url.protocol !== 'https:') return null;
+    if (url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function cleanTags(text) {
+  const raw = String(text || '').trim();
+  if (!raw || /^(none|clear|remove)$/i.test(raw)) {
+    return { tags: [] };
+  }
+  const tags = [];
+  for (const part of raw.split(',')) {
+    const tag = part.trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase();
+    if (!tag) continue;
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} -]{0,19}$/u.test(tag)) {
+      return { error: 'Tags can use letters, numbers, spaces and hyphens, up to 20 characters each.' };
+    }
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  if (tags.length > 5) return { error: 'You can add up to 5 tags.' };
+  return { tags };
+}
+
+function parseNewsFlags(content) {
+  const flagStart = /(?:^|\s)--(?:thumbnail|tags)[ \t]/gi;
+  let match;
+  while ((match = flagStart.exec(content)) !== null) {
+    const tail = content.slice(match.index).trim();
+    const parts = tail.split(/\s+(?=--(?:thumbnail|tags)\s)/i);
+    const parsed = parts.map(part => part.match(/^--(thumbnail|tags)\s+([\s\S]+)$/i));
+    if (parsed.some(item => !item)) continue;
+    let thumbnail = null;
+    let tags = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      const name = item[1].toLowerCase();
+      const value = item[2].trim();
+      if (seen.has(name)) return { error: `Use \`--${name}\` only once.` };
+      seen.add(name);
+      if (name === 'thumbnail') {
+        thumbnail = cleanThumbnailUrl(value);
+        if (!thumbnail || /\s/.test(value)) {
+          return { error: 'The thumbnail must be a normal `https://` image link (500 characters or less).' };
+        }
+      } else {
+        const result = cleanTags(value);
+        if (result.error) return { error: result.error };
+        tags = result.tags;
+      }
+    }
+    return {
+      content: content.slice(0, match.index).trim(),
+      thumbnail,
+      tags
+    };
+  }
+  return { content: content.trim(), thumbnail: null, tags: [] };
+}
+
+async function saveNewsItem(item) {
+  return sql`
+    INSERT INTO news (title, content, author, author_id, thumbnail, tags)
+    VALUES (
+      ${item.title},
+      ${item.content},
+      ${item.author},
+      ${item.authorId},
+      ${item.thumbnail || null},
+      ${JSON.stringify(item.tags || [])}::jsonb
+    )
+    RETURNING id
+  `.then(rows => rows[0]?.id ?? null);
+}
+
+async function loadDatabaseData() {
+  await sql`
+    CREATE TABLE IF NOT EXISTS bot_state (
+      id TEXT PRIMARY KEY,
+      map JSONB NOT NULL DEFAULT '{}'::jsonb,
+      armies JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS news (
+      id BIGSERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL,
+      author TEXT,
+      author_id TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`ALTER TABLE news ADD COLUMN IF NOT EXISTS thumbnail TEXT`;
+  await sql`ALTER TABLE news ADD COLUMN IF NOT EXISTS tags JSONB NOT NULL DEFAULT '[]'::jsonb`;
+  await sql`ALTER TABLE news ADD COLUMN IF NOT EXISTS channel_id TEXT`;
+  await sql`ALTER TABLE news ADD COLUMN IF NOT EXISTS message_id TEXT`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS community_events (
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      event_date TEXT NOT NULL,
+      event_time TEXT NOT NULL,
+      location TEXT NOT NULL,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS tournaments (
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      participants JSONB NOT NULL DEFAULT '[]'::jsonb,
+      winner TEXT,
+      runner_up TEXT,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS invasions (
+      id BIGSERIAL PRIMARY KEY,
+      army TEXT NOT NULL,
+      target TEXT NOT NULL,
+      event_date TEXT NOT NULL,
+      event_time TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      result TEXT,
+      requested_by TEXT,
+      reviewed_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS diplomacy (
+      id BIGSERIAL PRIMARY KEY,
+      kind TEXT NOT NULL,
+      army_one TEXT NOT NULL,
+      army_two TEXT NOT NULL,
+      terms TEXT,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ended_at TIMESTAMPTZ
+    )
+  `;
+
+  const rows = await sql`
+    SELECT map, armies
+    FROM bot_state
+    WHERE id = 'main'
+    LIMIT 1
+  `;
+  const saved = rows[0];
+
+  if (saved?.map && typeof saved.map === 'object') {
+    for (const piece of LAND_PIECES) {
+      if (typeof saved.map[piece] === 'string') {
+        map[piece] = saved.map[piece];
+      }
+    }
+  }
+
+  armies = normalizeArmies(saved?.armies || armies);
+
+  for (const piece of LAND_PIECES) {
+    const owner = map[piece];
+    if (owner.toLowerCase() !== 'freeland' && !findArmy(owner)) {
+      map[piece] = 'Freeland';
+    } else if (owner.toLowerCase() !== 'freeland') {
+      map[piece] = findArmy(owner);
+    } else {
+      map[piece] = 'Freeland';
+    }
+  }
+
+  syncArmyLand();
+  await saveMap();
+  databaseReady = true;
+  console.log('Neon loaded: map, armies, and land ownership.');
+}
+
+/* ======================================    .setDescription(text.slice(0, 4000))
           .setTimestamp()
       ]
     });
