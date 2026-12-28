@@ -1,6 +1,7 @@
 // Weekly required hours.
 // Team hours = (members who joined last week × staff on last week) ÷ 20.
-// Commands: !hour required, !hour required @user 2, !excuse @user, !unexcuse @user
+// Commands: !hour required, !hour required split 6, !hour required all 2,
+// !hour required @user 2, !excuse @user, !unexcuse @user
 
 const { EmbedBuilder } = require('discord.js');
 
@@ -90,7 +91,12 @@ async function handleQuota({ message, command, args, sql, isStaff, isHeadOfficer
 
   const guild = message.guild;
   const target = message.mentions.users.first();
-  const changing = !listing || Boolean(target);
+  const mode = listing ? String(args[1] || '').toLowerCase() : '';
+  const forTeam = mode === 'split' || mode === 'all';
+  const changing = !listing || Boolean(target) || forTeam;
+  if (listing && mode && !forTeam && !target) {
+    return reply('Use `!hour required`, `!hour required split 6`, `!hour required all 2` or `!hour required @user 2`.');
+  }
 
   await ensureTables(sql);
   // The time clock table may not exist yet if nobody has clocked in.
@@ -99,6 +105,35 @@ async function handleQuota({ message, command, args, sql, isStaff, isHeadOfficer
 
   if (changing) {
     if (!isHeadOfficer(message.member)) return reply('Only higher-ups can change required hours.');
+    if (forTeam) {
+      // split: the hours are shared between staff. all: everyone does that many.
+      const hours = Number(args[2]);
+      if (!args[2] || !Number.isFinite(hours) || hours <= 0 || hours > (mode === 'all' ? 168 : 10000)) {
+        return reply(`Use \`!hour required ${mode} 6\` (the number is hours).`);
+      }
+
+      const everyone = [...(await guild.members.fetch()).values()]
+        .filter(m => !m.user.bot && isStaff(m));
+      const excused = new Set((await sql`
+        SELECT user_id AS "userId" FROM staff_quota_people
+        WHERE guild_id = ${guild.id} AND week = ${times.week} AND excused
+      `).map(p => p.userId));
+      const working = everyone.filter(m => !excused.has(m.id));
+      if (!working.length) return reply('There is no staff member to give hours to.');
+
+      const each = Math.ceil((hours * 60) / (mode === 'split' ? working.length : 1));
+      for (const member of working) {
+        await sql`
+          INSERT INTO staff_quota_people (guild_id, week, user_id, minutes)
+          VALUES (${guild.id}, ${times.week}, ${member.id}, ${each})
+          ON CONFLICT (guild_id, week, user_id) DO UPDATE SET minutes = EXCLUDED.minutes
+        `;
+      }
+      return reply(mode === 'split'
+        ? `Split ${duration(hours * 60)} between ${working.length} staff: **${duration(each)} each** this week.`
+        : `All ${working.length} staff must work **${duration(each)} each** this week.`);
+    }
+
     if (!target) return reply(`Use \`!${command} @user\`.`);
     if (target.id === message.author.id) return reply('Another higher-up has to change your own hours.');
 
@@ -164,7 +199,9 @@ async function handleQuota({ message, command, args, sql, isStaff, isHeadOfficer
     .setColor('#ffd21f')
     .setTitle('Required hours this week')
     .setDescription([
-      `${joins} new members last week × ${staff} staff ÷ 20 = **${duration(total)} for the team**`,
+      team.every(m => set.get(m.id)?.excused || set.get(m.id)?.minutes != null)
+        ? 'Hours set by a higher-up this week.'
+        : `${joins} new members last week × ${staff} staff ÷ 20 = **${duration(total)} for the team**`,
       '',
       ...lines
     ].join('\n').slice(0, 4000));
