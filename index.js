@@ -41,7 +41,9 @@ const sql = neon(DATABASE_URL);
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
+// Bot and website maintenance are switched separately.
 let maintenanceMode = process.env.MAINTENANCE_MODE === 'true';
+let siteMaintenance = maintenanceMode;
 let databaseReady = false;
 
 const STATES = {
@@ -260,7 +262,7 @@ function getMapResponse() {
   return {
     success: true,
     database: databaseReady ? 'connected' : 'loading',
-    maintenance: maintenanceMode,
+    maintenance: siteMaintenance,
     states: getStateOwnership(),
     land: LAND_PIECES.map(name => ({
       name,
@@ -740,8 +742,12 @@ async function loadDatabaseData() {
     ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS maintenance BOOLEAN NOT NULL DEFAULT FALSE
   `;
 
+  await sql`
+    ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS site_maintenance BOOLEAN NOT NULL DEFAULT FALSE
+  `;
+
   const rows = await sql`
-    SELECT map, armies, maintenance
+    SELECT map, armies, maintenance, site_maintenance
     FROM bot_state
     WHERE id = 'main'
     LIMIT 1
@@ -760,6 +766,7 @@ async function loadDatabaseData() {
   armies = normalizeArmies(saved?.armies || armies);
 
   if (saved?.maintenance === true) maintenanceMode = true;
+  if (saved?.site_maintenance === true) siteMaintenance = true;
 
   for (const piece of LAND_PIECES) {
     const owner = map[piece];
@@ -868,7 +875,8 @@ app.get('/api/health', (_req, res) => {
   res.json({
     success: true,
     database: databaseReady ? 'connected' : 'loading',
-    maintenance: maintenanceMode,
+    maintenance: siteMaintenance,
+    botMaintenance: maintenanceMode,
     invite: INVITE_LINK,
     timestamp: new Date().toISOString()
   });
@@ -1068,7 +1076,7 @@ async function sendHelp(message) {
       '`!treaty sign "Army 1" "Army 2" "Terms"`',
       '`!treaty end "Army 1" "Army 2"`',
       '`!add event "Name" "Description" "Date" "Time" "Location"`',
-      '`!maintenance on|off`',
+      '`!maintenance on|off [bot|site|both]`',
       '',
       '**Staff**',
       '`!clock in` / `!clock out` — Track your shift',
@@ -1500,29 +1508,38 @@ client.on('messageCreate', async message => {
         );
       }
 
-      const setting = (args[0] || '').toLowerCase();
+      const words = args.map(word => word.toLowerCase());
+      const setting = words.find(word => ['on', 'off'].includes(word));
+      const target =
+        words.find(word => ['bot', 'site', 'both'].includes(word)) || 'both';
 
-      if (!['on', 'off'].includes(setting)) {
+      if (!setting || words.length > 2 || (words.length === 2 &&
+          !words.some(word => ['bot', 'site', 'both'].includes(word)))) {
         return message.reply(
-          'Use `!maintenance on` or `!maintenance off`.'
+          'Use `!maintenance on` or `!maintenance off`, then `bot`, `site` or `both`. ' +
+          'Example: `!maintenance on site`.'
         );
       }
 
-      maintenanceMode = setting === 'on';
+      if (target !== 'site') maintenanceMode = setting === 'on';
+      if (target !== 'bot') siteMaintenance = setting === 'on';
 
       await sql`
-        UPDATE bot_state SET maintenance = ${maintenanceMode} WHERE id = 'main'
+        UPDATE bot_state
+        SET maintenance = ${maintenanceMode}, site_maintenance = ${siteMaintenance}
+        WHERE id = 'main'
       `;
 
       await logAction(
         message.guild,
-        `${message.author.tag} changed maintenance mode to ${setting}.`
+        `${message.author.tag} changed maintenance mode to ${setting} (${target}).`
       );
 
       updateBotPresence();
 
       return message.reply(
-        `Maintenance mode: **${setting.toUpperCase()}**.`
+        `Maintenance mode — Bot: **${maintenanceMode ? 'ON' : 'OFF'}**, ` +
+        `Website: **${siteMaintenance ? 'ON' : 'OFF'}**.`
       );
     }
 
