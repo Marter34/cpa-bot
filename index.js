@@ -735,8 +735,13 @@ async function loadDatabaseData() {
     )
   `;
 
+  // Keeps maintenance mode on even if the bot restarts.
+  await sql`
+    ALTER TABLE bot_state ADD COLUMN IF NOT EXISTS maintenance BOOLEAN NOT NULL DEFAULT FALSE
+  `;
+
   const rows = await sql`
-    SELECT map, armies
+    SELECT map, armies, maintenance
     FROM bot_state
     WHERE id = 'main'
     LIMIT 1
@@ -753,6 +758,8 @@ async function loadDatabaseData() {
   }
 
   armies = normalizeArmies(saved?.armies || armies);
+
+  if (saved?.maintenance === true) maintenanceMode = true;
 
   for (const piece of LAND_PIECES) {
     const owner = map[piece];
@@ -862,6 +869,7 @@ app.get('/api/health', (_req, res) => {
     success: true,
     database: databaseReady ? 'connected' : 'loading',
     maintenance: maintenanceMode,
+    invite: INVITE_LINK,
     timestamp: new Date().toISOString()
   });
 });
@@ -1501,6 +1509,10 @@ client.on('messageCreate', async message => {
       }
 
       maintenanceMode = setting === 'on';
+
+      await sql`
+        UPDATE bot_state SET maintenance = ${maintenanceMode} WHERE id = 'main'
+      `;
 
       await logAction(
         message.guild,
