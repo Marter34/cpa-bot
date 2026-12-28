@@ -372,8 +372,34 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse'
+  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
+
+// Sign-up guides, the same steps as the CPJ and CPAB pages on the website.
+const SITE_ADDRESS = (process.env.SITE_URL || 'https://club-penguin-warground.pages.dev')
+  .trim().replace(/\/+$/, '');
+
+const GUIDES = {
+  cpj: {
+    title: 'Club Penguin Wargrounds CPJ Guide',
+    image: 'cpj-guide.png',
+    steps: [
+      '**1. Go to the CPJ website.** Visit https://play.cpjourney.net/, click Play Now and create a penguin.',
+      '**2. Make an account.** Add a username, choose a color, make a password, repeat your password, add an email and check the boxes. We will never ask for your password.',
+      '**3. Send your username to a staff member.** When you first join, your username is normally a "P" followed by a bunch of numbers. Give us both usernames: the one you picked and the "P" one.'
+    ]
+  },
+  cpab: {
+    title: 'Club Penguin Wargrounds CPAB Guide',
+    image: 'cpab-guide.png?v=2',
+    steps: [
+      '**1. Go to the CPAB sign-up page.** Visit https://play.cpabattleground.com/create',
+      '**2. Make an account.** Add a username and a (fake) email, make a password, repeat it, then finish the captcha. We will never ask for your password.',
+      '**3. Get your account activated.** Send your username to a staff member, then wait for it to be activated.',
+      '**4. Put your name in #cpab-verify.** After your account is activated, put your name in the #cpab-verify channel and wait to be let in.'
+    ]
+  }
+};
 
 async function sendLog(channelId, color, text) {
   try {
@@ -1051,6 +1077,8 @@ async function sendHelp(message) {
       '`!help` — Show commands',
       '`!rules` — View rules',
       '`!invite` — Get invite link',
+      '`!cpj` — CPJ sign-up guide',
+      '`!cpab` — CPAB sign-up guide',
       '`!statusreport` — View status',
       '`!map` — View land ownership',
       '`!states` — View state ownership',
@@ -1442,6 +1470,21 @@ client.on('messageCreate', async message => {
     }
 
     /* INVITE */
+
+    if (command === 'cpj' || command === 'cpab') {
+      const guide = GUIDES[command];
+
+      return message.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor('#ffd21e')
+            .setTitle(guide.title)
+            .setURL(`${SITE_ADDRESS}/${command}.html`)
+            .setDescription(guide.steps.join('\n\n'))
+            .setImage(`${SITE_ADDRESS}/${guide.image}`)
+        ]
+      });
+    }
 
     if (command === 'invite') {
       return message.reply(`Join Club Penguin Wargrounds: ${INVITE_LINK}`);
