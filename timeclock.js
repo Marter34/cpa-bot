@@ -198,4 +198,4 @@ async function handleTimeClock({ message, command, args, sql, isStaff, isHeadOff
   return message.reply({ embeds: [embed] });
 }
 
-module.exports = { handleTimeClock };
+module.exports = { handleTimeClock, ensureTable };

@@ -370,7 +370,7 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny'
+  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse'
 ]);
 
 async function sendLog(channelId, color, text) {
@@ -1066,6 +1066,8 @@ async function sendHelp(message) {
       '`!clock in` / `!clock out` — Track your shift',
       '`!stats [@user]` — View staff hours and points',
       '`!review` / `!approve #` / `!deny #` — Check extra hours (higher-ups)',
+      '`!hour required` — Required hours this week',
+      '`!hour required @user 2` / `!excuse @user` / `!unexcuse @user` — Higher-ups',
       '`!warn @user reason`',
       '`!kick @user reason`',
       '`!ban @user reason`',
@@ -1404,6 +1406,14 @@ client.on('messageCreate', async message => {
 
     if (['clock', 'stats', 'review', 'approve', 'deny'].includes(command)) {
       return await require('./timeclock').handleTimeClock({
+        message, command, args, sql, isStaff, isHeadOfficer
+      });
+    }
+
+    /* REQUIRED HOURS */
+
+    if (['hour', 'hours', 'excuse', 'unexcuse'].includes(command)) {
+      return await require('./quota').handleQuota({
         message, command, args, sql, isStaff, isHeadOfficer
       });
     }
