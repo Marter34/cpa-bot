@@ -370,7 +370,7 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce', 'clock', 'stats'
+  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny'
 ]);
 
 async function sendLog(channelId, color, text) {
@@ -1064,7 +1064,8 @@ async function sendHelp(message) {
       '',
       '**Staff**',
       '`!clock in` / `!clock out` — Track your shift',
-      '`!stats [@user]` — View staff hours',
+      '`!stats [@user]` — View staff hours and points',
+      '`!review` / `!approve #` / `!deny #` — Check extra hours (higher-ups)',
       '`!warn @user reason`',
       '`!kick @user reason`',
       '`!ban @user reason`',
@@ -1401,9 +1402,9 @@ client.on('messageCreate', async message => {
 
     /* STAFF TIME CLOCK */
 
-    if (command === 'clock' || command === 'stats') {
+    if (['clock', 'stats', 'review', 'approve', 'deny'].includes(command)) {
       return await require('./timeclock').handleTimeClock({
-        message, command, args, sql, isStaff
+        message, command, args, sql, isStaff, isHeadOfficer
       });
     }
 
