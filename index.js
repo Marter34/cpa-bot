@@ -100,6 +100,7 @@ app.use((req, res, next) => {
   // environment variable (comma separated), e.g. https://mysite.com
   const allowedOrigins = [
     'https://marter34.github.io',
+    (process.env.SITE_URL || '').trim().replace(/^(https?:\/\/[^/]+).*$/, '$1'),
     ...(process.env.ALLOWED_ORIGINS || '')
       .split(',')
       .map(item => item.trim().replace(/\/+$/, ''))
@@ -117,8 +118,8 @@ app.use((req, res, next) => {
   }
 
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') return res.sendStatus(204);
 
@@ -3166,6 +3167,16 @@ require('./safety').setupSafety({
   logError,
   staffRoleId: STAFF_ROLE_ID,
   headOfficerRoleId: HEAD_OFFICER_ROLE_ID
+});
+
+// Website chatroom with Discord sign-in (see chat.js).
+require('./chat').setupChat({
+  app,
+  sql,
+  client,
+  isStaff,
+  staffRoleId: STAFF_ROLE_ID,
+  logError
 });
 
 startBot().catch(error => {
