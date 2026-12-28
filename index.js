@@ -370,7 +370,7 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce'
+  'warn', 'kick', 'ban', 'announce', 'clock', 'stats'
 ]);
 
 async function sendLog(channelId, color, text) {
@@ -1063,6 +1063,8 @@ async function sendHelp(message) {
       '`!maintenance on|off`',
       '',
       '**Staff**',
+      '`!clock in` / `!clock out` — Track your shift',
+      '`!stats [@user]` — View staff hours',
       '`!warn @user reason`',
       '`!kick @user reason`',
       '`!ban @user reason`',
@@ -1395,6 +1397,14 @@ client.on('messageCreate', async message => {
       return message.reply(
         'The database is loading. Try again shortly.'
       );
+    }
+
+    /* STAFF TIME CLOCK */
+
+    if (command === 'clock' || command === 'stats') {
+      return await require('./timeclock').handleTimeClock({
+        message, command, args, sql, isStaff
+      });
     }
 
     /* HELP */
