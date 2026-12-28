@@ -31,7 +31,7 @@ const INVASION_CHANNEL_ID = process.env.INVASION_CHANNEL_ID || '';
 // Where !announce posts. Can be changed in Render with ANNOUNCEMENT_CHANNEL_ID.
 const ANNOUNCEMENT_CHANNEL_ID = process.env.ANNOUNCEMENT_CHANNEL_ID || '1554988026336120873';
 
-const INVITE_LINK = process.env.INVITE_LINK || 'https://discord.gg/dy26j5aqvA';
+const INVITE_LINK = process.env.INVITE_LINK || 'https://discord.gg/DdUT2FDCQh';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL is missing.');
