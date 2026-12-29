@@ -17,6 +17,7 @@ const { neon } = require('@neondatabase/serverless');
 const PREFIX = '!';
 const PORT = Number(process.env.PORT || 3000);
 
+const { bracketOf, winMatch, undoLast } = require('./bracket');
 const HEAD_OFFICER_ROLE_ID = process.env.HEAD_OFFICER_ROLE_ID || '1554986440302133268';
 const STAFF_ROLE_ID = process.env.STAFF_ROLE_ID || '1554986440302133268';
 const EDITOR_ROLE_ID = process.env.EDITOR_ROLE_ID || '1554994344560164865';
@@ -749,6 +750,11 @@ async function loadDatabaseData() {
     )
   `;
 
+  // Match-by-match results for the live bracket on the website.
+  await sql`
+    ALTER TABLE tournaments ADD COLUMN IF NOT EXISTS bracket JSONB
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS invasions (
       id BIGSERIAL PRIMARY KEY,
@@ -948,6 +954,37 @@ app.get('/api/map', async (_req, res) => {
   res.json(response);
 });
 
+// Running tournaments plus the three most recent finished ones.
+app.get('/api/tournaments', async (_req, res) => {
+  if (!databaseReady) {
+    return res.status(503).json({ success: false });
+  }
+
+  try {
+    const rows = await sql`
+      (SELECT id, name, participants, bracket, status, winner, runner_up
+       FROM tournaments WHERE status = 'open' ORDER BY id DESC LIMIT 10)
+      UNION ALL
+      (SELECT id, name, participants, bracket, status, winner, runner_up
+       FROM tournaments WHERE status = 'completed' ORDER BY id DESC LIMIT 3)
+    `;
+
+    res.json({
+      success: true,
+      tournaments: rows.map(row => ({
+        name: row.name,
+        status: row.status,
+        winner: row.winner,
+        runnerUp: row.runner_up,
+        rounds: bracketOf(row).rounds
+      }))
+    });
+  } catch (error) {
+    logError('Tournament API error', error);
+    res.status(500).json({ success: false });
+  }
+});
+
 app.get('/api/states', (_req, res) => {
   if (!databaseReady) {
     return res.status(503).json({ success: false });
@@ -1114,6 +1151,8 @@ async function sendHelp(message) {
       '`!battle "Army Name" win|loss|tie`',
       '`!tournament "Name" "Army 1" "Army 2"`',
       '`!tournament add Name` then one `Army A vs Army B` per line — Post a bracket',
+      '`!tournament win "Name" "Army"` — Report a match winner (updates the live bracket)',
+      '`!tournament undo "Name"` — Take back the last match result',
       '`!tournament record "Name" "Winner" "Runner-up"`',
       '`!invasion result "Army" "Target" won|lost`',
       '`!war declare|end "Army 1" "Army 2"`',
@@ -2552,6 +2591,99 @@ client.on('messageCreate', async message => {
               )
           ]
         });
+      }
+
+      /*
+        Report one match, or take back the last report.
+        !tournament win "Name" "Army"   |   !tournament undo "Name"
+      */
+
+      if (action === 'win' || action === 'undo') {
+        const tournamentName = args[1];
+
+        if (!tournamentName || (action === 'win' && !args[2])) {
+          return message.reply(
+            action === 'win'
+              ? 'Usage: `!tournament win "Tournament Name" "Winning Army"`'
+              : 'Usage: `!tournament undo "Tournament Name"`'
+          );
+        }
+
+        const rows = await sql`
+          SELECT id, name, participants, bracket, status
+          FROM tournaments
+          WHERE LOWER(name) = LOWER(${tournamentName})
+          LIMIT 1
+        `;
+
+        const tournament = rows[0];
+
+        if (!tournament) return message.reply('That tournament does not exist.');
+
+        if (tournament.status !== 'open') {
+          return message.reply('That tournament is already finished.');
+        }
+
+        const bracket = bracketOf(tournament);
+
+        if (action === 'undo') {
+          const undone = undoLast(bracket);
+
+          if (!undone) return message.reply('There is no match result to undo.');
+
+          await sql`
+            UPDATE tournaments SET bracket = ${JSON.stringify(bracket)}::jsonb
+            WHERE id = ${tournament.id}
+          `;
+
+          return message.reply(`Took back the win for **${undone}** in ${tournament.name}.`);
+        }
+
+        const result =
+          winMatch(bracket, args[2]) ||
+          winMatch(bracket, findArmy(args[2]) || args[2]);
+
+        if (!result) {
+          return message.reply('That army has no match waiting in this tournament.');
+        }
+
+        if (!result.final) {
+          await sql`
+            UPDATE tournaments SET bracket = ${JSON.stringify(bracket)}::jsonb
+            WHERE id = ${tournament.id}
+          `;
+
+          return message.reply(
+            `⚔️ **${result.winner}** beat ${result.loser} in ${tournament.name} and moves on.`
+          );
+        }
+
+        // Winning the final finishes the tournament and awards the points once.
+        const finished = await sql`
+          UPDATE tournaments
+          SET bracket = ${JSON.stringify(bracket)}::jsonb,
+              winner = ${result.winner},
+              runner_up = ${result.loser},
+              status = 'completed'
+          WHERE id = ${tournament.id} AND status = 'open'
+          RETURNING id
+        `;
+
+        if (!finished.length) return message.reply('That tournament is already finished.');
+
+        addArmyPoints(result.winner, 30);
+        addArmyPoints(result.loser, 15);
+        await saveArmies();
+
+        await logAction(
+          message.guild,
+          `${message.author.tag} finished tournament "${tournament.name}". Winner: ${result.winner}.`
+        );
+
+        return message.reply(
+          `🏆 **${result.winner}** wins ${tournament.name}! (+30 points) ` +
+          `Runner-up: ${result.loser} (+15 points).`
+        );
       }
 
       /*
