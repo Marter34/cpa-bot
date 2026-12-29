@@ -1153,6 +1153,7 @@ async function sendHelp(message) {
       '`!tournament add Name` then one `Army A vs Army B` per line — Post a bracket',
       '`!tournament win "Name" "Army"` — Report a match winner (updates the live bracket)',
       '`!tournament undo "Name"` — Take back the last match result',
+      '`!tournament delete "Name"` — Delete a tournament',
       '`!tournament record "Name" "Winner" "Runner-up"`',
       '`!invasion result "Army" "Target" won|lost`',
       '`!war declare|end "Army 1" "Army 2"`',
@@ -2597,6 +2598,34 @@ client.on('messageCreate', async message => {
         Report one match, or take back the last report.
         !tournament win "Name" "Army"   |   !tournament undo "Name"
       */
+
+      if (action === 'delete') {
+        const tournamentName = args[1];
+
+        if (!tournamentName) {
+          return message.reply('Usage: `!tournament delete "Tournament Name"`');
+        }
+
+        const deleted = await sql`
+          DELETE FROM tournaments
+          WHERE LOWER(name) = LOWER(${tournamentName})
+          RETURNING name, status
+        `;
+
+        if (!deleted.length) return message.reply('That tournament does not exist.');
+
+        await logAction(
+          message.guild,
+          `${message.author.tag} deleted tournament "${deleted[0].name}".`
+        );
+
+        return message.reply(
+          `🗑️ Deleted **${deleted[0].name}**.` +
+          (deleted[0].status === 'completed'
+            ? ' The points it awarded stay with the armies.'
+            : '')
+        );
+      }
 
       if (action === 'win' || action === 'undo') {
         const tournamentName = args[1];
