@@ -182,6 +182,21 @@ function findArmy(name) {
   ) || null;
 }
 
+// Commands that accept `--force` to use armies that are not registered.
+// It skips that check only. Role checks still apply.
+const FORCE_FLAG = /[ \t]+--force[ \t]*$/gim;
+const FORCE_COMMANDS = new Set(['tournament', 'war', 'treaty']);
+
+function findArmyOrForced(name, force) {
+  const found = findArmy(name);
+  if (found || !force) return found;
+
+  const typed = String(name || '').trim();
+
+  // No mentions, so a forced name can never ping anyone.
+  return typed && typed.length <= 100 && !/[@<`]/.test(typed) ? typed : null;
+}
+
 function findLandPiece(name) {
   if (!name) return null;
 
@@ -1106,6 +1121,7 @@ async function sendHelp(message) {
       '`!treaty end "Army 1" "Army 2"`',
       '`!add event "Name" "Description" "Date" "Time" "Location"`',
       '`!maintenance on|off [bot|site|both]`',
+      'Add `--force` to the end of a tournament, war or treaty command to use unregistered armies.',
       '',
       '**Staff**',
       '`!clock in` / `!clock out` — Track your shift',
@@ -1421,7 +1437,12 @@ client.on('messageCreate', async message => {
       ? ''
       : content.slice(firstSpace + 1);
 
-    const args = parseArguments(rawArgs);
+    const force =
+      FORCE_COMMANDS.has(command) && rawArgs.search(FORCE_FLAG) !== -1;
+
+    const args = parseArguments(
+      force ? rawArgs.replace(FORCE_FLAG, '') : rawArgs
+    );
 
     // Logs every known command, including ones that are then refused.
     // Arguments are left out to keep the log short.
@@ -2436,8 +2457,8 @@ client.on('messageCreate', async message => {
 
       if (action === 'record') {
         const tournamentName = args[1];
-        const winnerName = findArmy(args[2]);
-        const runnerUpName = findArmy(args[3]);
+        const winnerName = findArmyOrForced(args[2], force);
+        const runnerUpName = findArmyOrForced(args[3], force);
 
         if (
           !tournamentName ||
@@ -2546,6 +2567,7 @@ client.on('messageCreate', async message => {
           '```\n!tournament add Winter 2027\nArmy A vs Army B\nArmy C vs Army D\n```';
 
         const lines = message.content
+          .replace(force ? FORCE_FLAG : '', '')
           .split('\n')
           .map(line => line.trim())
           .filter(Boolean);
@@ -2574,7 +2596,7 @@ client.on('messageCreate', async message => {
         for (const line of matchLines) {
           const sides = line.split(/\s+vs\.?\s+/i);
           const pair = sides.map(side =>
-            findArmy(side.replace(/["“”]/g, '').trim())
+            findArmyOrForced(side.replace(/["“”]/g, '').trim(), force)
           );
 
           if (sides.length !== 2 || pair.some(name => !name)) {
@@ -2655,7 +2677,7 @@ client.on('messageCreate', async message => {
         );
       }
 
-      const registered = participants.map(name => findArmy(name));
+      const registered = participants.map(name => findArmyOrForced(name, force));
 
       if (registered.some(name => !name)) {
         return message.reply(
@@ -2915,8 +2937,8 @@ client.on('messageCreate', async message => {
 
       const action = (args[0] || '').toLowerCase();
       const startAction = command === 'war' ? 'declare' : 'sign';
-      const first = findArmy(args[1]);
-      const second = findArmy(args[2]);
+      const first = findArmyOrForced(args[1], force);
+      const second = findArmyOrForced(args[2], force);
       const terms = args[3] || '';
 
       const usage = command === 'war'
@@ -2945,7 +2967,7 @@ client.on('messageCreate', async message => {
         );
       }
 
-      if (!first || !second || first === second) {
+      if (!first || !second || first.toLowerCase() === second.toLowerCase()) {
         return message.reply(
           `Both armies must be registered and different. ${usage}`
         );
