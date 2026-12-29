@@ -1098,6 +1098,7 @@ async function sendHelp(message) {
       '`!points "Army Name" amount`',
       '`!battle "Army Name" win|loss|tie`',
       '`!tournament "Name" "Army 1" "Army 2"`',
+      '`!tournament add Name` then one `Army A vs Army B` per line — Post a bracket',
       '`!tournament record "Name" "Winner" "Runner-up"`',
       '`!invasion result "Army" "Target" won|lost`',
       '`!war declare|end "Army 1" "Army 2"`',
@@ -2528,6 +2529,108 @@ client.on('messageCreate', async message => {
                   inline: true
                 }
               )
+          ]
+        });
+      }
+
+      /*
+        Create a bracket, one match per line.
+        !tournament add Winter 2027
+        Army A vs Army B
+        Army C vs Army D
+      */
+
+      if (action === 'add') {
+        const usage =
+          'Usage (one match per line):\n' +
+          '```\n!tournament add Winter 2027\nArmy A vs Army B\nArmy C vs Army D\n```';
+
+        const lines = message.content
+          .split('\n')
+          .map(line => line.trim())
+          .filter(Boolean);
+
+        const tournamentName = lines[0]
+          .replace(/^!\s*tournament\s+add\s*/i, '')
+          .replace(/^["“”]|["“”]$/g, '')
+          .trim();
+
+        const matchLines = lines.slice(1);
+
+        if (!tournamentName || !matchLines.length) {
+          return message.reply(usage);
+        }
+
+        if (tournamentName.length > 100) {
+          return message.reply('Tournament names cannot exceed 100 characters.');
+        }
+
+        if (matchLines.length > 16) {
+          return message.reply('A bracket can have up to 16 matches.');
+        }
+
+        const matches = [];
+
+        for (const line of matchLines) {
+          const sides = line.split(/\s+vs\.?\s+/i);
+          const pair = sides.map(side =>
+            findArmy(side.replace(/["“”]/g, '').trim())
+          );
+
+          if (sides.length !== 2 || pair.some(name => !name)) {
+            return message.reply(
+              `I could not read this match: \`${line.slice(0, 100).replace(/`/g, "'")}\`\n` +
+              'Write it as `Army A vs Army B` using registered army names.'
+            );
+          }
+
+          matches.push(pair);
+        }
+
+        const participants = matches.flat();
+
+        if (new Set(participants.map(name => name.toLowerCase())).size !== participants.length) {
+          return message.reply('An army cannot be listed more than once.');
+        }
+
+        const existing = await sql`
+          SELECT id
+          FROM tournaments
+          WHERE LOWER(name) = LOWER(${tournamentName})
+          LIMIT 1
+        `;
+
+        if (existing.length) {
+          return message.reply('A tournament with that name already exists.');
+        }
+
+        await sql`
+          INSERT INTO tournaments (name, participants, created_by)
+          VALUES (
+            ${tournamentName},
+            ${JSON.stringify(participants)}::jsonb,
+            ${message.author.id}
+          )
+        `;
+
+        await logAction(
+          message.guild,
+          `${message.author.tag} created tournament "${tournamentName}" with ${matches.length} match(es).`
+        );
+
+        return message.reply({
+          embeds: [
+            new EmbedBuilder()
+              .setColor('#f1c40f')
+              .setTitle(`🏆 ${tournamentName}`)
+              .setDescription(
+                matches.map(([first, second], index) =>
+                  `**Match ${index + 1}**\n⚔️ ${first}  vs  ${second}`
+                ).join('\n\n')
+              )
+              .setFooter({
+                text: 'Use !tournament record to record the final results.'
+              })
           ]
         });
       }
