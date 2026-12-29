@@ -78,10 +78,16 @@ function setupChat({ app, sql, client, isStaff, staffRoleId, logError }) {
 
   const fail = (res, status, error) => res.status(status).json({ success: false, error });
 
-  app.get('/api/auth/discord', handle(async (_req, res) => {
+  app.get('/api/auth/discord', handle(async (req, res) => {
     if (!ready) return fail(res, 503, 'Discord sign-in is not set up yet.');
     const state = crypto.randomBytes(24).toString('base64url');
-    res.setHeader('Set-Cookie', `chat_state=${state}; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=600`);
+    // ?staff=page means staff signing in from the maintenance screen.
+    const staffPage = /^[a-z0-9-]{1,40}$/.test(req.query.staff || '') ? req.query.staff : '';
+    const options = 'HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=600';
+    res.setHeader('Set-Cookie', [
+      `chat_state=${state}; ${options}`,
+      `staff_page=${staffPage}; ${options}`
+    ]);
     res.redirect('https://discord.com/oauth2/authorize?' + new URLSearchParams({
       client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: 'identify', state
     }));
@@ -90,7 +96,8 @@ function setupChat({ app, sql, client, isStaff, staffRoleId, logError }) {
   app.get('/api/auth/callback', handle(async (req, res) => {
     if (!ready) return fail(res, 503, 'Discord sign-in is not set up yet.');
     const cookie = /(?:^|;\s*)chat_state=([^;]+)/.exec(req.headers.cookie || '')?.[1];
-    const back = `${siteUrl}/chat.html`;
+    const staffPage = /(?:^|;\s*)staff_page=([a-z0-9-]{1,40})/.exec(req.headers.cookie || '')?.[1];
+    const back = `${siteUrl}/${staffPage || 'chat'}.html`;
     if (!req.query.code || !cookie || req.query.state !== cookie) return res.redirect(back);
 
     const tokenReply = await fetch('https://discord.com/api/oauth2/token', {
@@ -111,7 +118,8 @@ function setupChat({ app, sql, client, isStaff, staffRoleId, logError }) {
     const user = await userReply.json();
 
     // The part after # never gets sent to any server.
-    res.redirect(`${back}#token=${makeToken({ id: user.id, name: user.global_name || user.username })}`);
+    const session = makeToken({ id: user.id, name: user.global_name || user.username });
+    res.redirect(`${back}#${staffPage ? 'staff' : 'token'}=${session}`);
   }));
 
   app.get('/api/auth/me', handle(async (req, res) => {
