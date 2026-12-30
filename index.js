@@ -392,7 +392,7 @@ const COMMANDS = new Set([
 ]);
 
 // Sign-up guides, the same steps as the CPJ and CPAB pages on the website.
-const SITE_ADDRESS = (process.env.SITE_URL || 'https://club-penguin-warground.pages.dev')
+const SITE_ADDRESS = (process.env.SITE_URL || 'https://club-penguin-wargrounds.pages.dev')
   .trim().replace(/\/+$/, '');
 
 const GUIDES = {
