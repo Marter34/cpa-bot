@@ -388,7 +388,7 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
+  'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
 
 // Sign-up guides, the same steps as the CPJ and CPAB pages on the website.
@@ -1191,7 +1191,9 @@ async function sendHelp(message) {
       '`!news Title | Content --tags war, treaty` — add tags (up to 5)',
       '`!news tags ID war, treaty` — change tags later (`none` clears them)',
       '`!news list` — Show recent articles with ID numbers',
-      '`!news delete ID` — Delete an article'
+      '`!news delete ID` — Delete an article',
+      '`!penguintimes Title | Written version` — new issue (attach an image)',
+      '`!penguintimes list` / `!penguintimes delete ID`'
     ].join('\n'));
 
   await message.reply({ embeds: [embed] });
@@ -1523,6 +1525,12 @@ client.on('messageCreate', async message => {
       return await require('./quota').handleQuota({
         message, command, args, sql, isStaff, isHeadOfficer
       });
+    }
+
+    /* PENGUIN TIMES */
+
+    if (command === 'penguintimes') {
+      return await penguinTimes.handle(message, rawArgs);
     }
 
     /* HELP */
@@ -3556,6 +3564,15 @@ require('./chat').setupChat({
   client,
   isStaff,
   staffRoleId: STAFF_ROLE_ID,
+  logError
+});
+
+// The New Penguin Times issues (see penguintimes.js).
+const penguinTimes = require('./penguintimes').setupPenguinTimes({
+  app,
+  sql,
+  isEditor,
+  logAction,
   logError
 });
 
