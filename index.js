@@ -8,7 +8,8 @@ const {
   ActivityType,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  StringSelectMenuBuilder
 } = require('discord.js');
 
 const express = require('express');
@@ -1120,12 +1121,13 @@ app.get('/api/news', async (_req, res) => {
    HELP COMMAND
 ========================================= */
 
-async function sendHelp(message) {
-  const embed = new EmbedBuilder()
-    .setColor('#3498db')
-    .setTitle('Club Penguin Wargrounds Commands')
-    .setDescription([
-      '**General**',
+// Each section is one choice in the !help dropdown.
+const HELP_SECTIONS = [
+  {
+    id: 'general',
+    name: 'General',
+    emoji: '📜',
+    commands: [
       '`!help` — Show commands',
       '`!rules` — View rules',
       '`!invite` — Get invite link',
@@ -1137,12 +1139,22 @@ async function sendHelp(message) {
       '`!armies` — View armies',
       '`!top10` — Army leaderboard',
       '`!lastmonth` — Previous leaderboard',
-      '`!latestnews` — Recent news',
-      '',
-      '**Army Leaders**',
-      '`!invasion schedule "Army" "Target" "Date" "Time"`',
-      '',
-      '**Head Officers**',
+      '`!latestnews` — Recent news'
+    ]
+  },
+  {
+    id: 'leaders',
+    name: 'Army Leaders',
+    emoji: '⚔️',
+    commands: [
+      '`!invasion schedule "Army" "Target" "Date" "Time"`'
+    ]
+  },
+  {
+    id: 'officers',
+    name: 'Head Officers',
+    emoji: '👑',
+    commands: [
       '`!army register "Name" #HEX LeaderID DiscordLink`',
       '`!army remove "Army Name"`',
       '`!land add "Land Name" "Army Name"`',
@@ -1161,9 +1173,14 @@ async function sendHelp(message) {
       '`!treaty end "Army 1" "Army 2"`',
       '`!add event "Name" "Description" "Date" "Time" "Location"`',
       '`!maintenance on|off [bot|site|both]`',
-      'Add `--force` to the end of a tournament, war or treaty command to use unregistered armies.',
-      '',
-      '**Staff**',
+      'Add `--force` to the end of a tournament, war or treaty command to use unregistered armies.'
+    ]
+  },
+  {
+    id: 'staff',
+    name: 'Staff',
+    emoji: '🛡️',
+    commands: [
       '`!clock in` / `!clock out` — Track your shift',
       '`!stats [@user]` — View staff hours and points',
       '`!review` / `!approve #` / `!deny #` — Check extra hours (higher-ups)',
@@ -1181,9 +1198,14 @@ async function sendHelp(message) {
       '`!jail list` — See who is in jail',
       '`!setupjail` — Set up jail (Head Officers, deletes itself)',
       '',
-      '`!announce Title | message` — Post an announcement (Staff; add `--ping everyone` for Head Officers)',
-      '',
-      '**Editors**',
+      '`!announce Title | message` — Post an announcement (Staff; add `--ping everyone` for Head Officers)'
+    ]
+  },
+  {
+    id: 'editors',
+    name: 'Editors',
+    emoji: '📰',
+    commands: [
       '`!news Title | Content`',
       '`!news Title | Content --thumbnail https://image-link` — with a thumbnail',
       '`!news Title | Content --tldr short summary` — add a TL;DR (up to 300 characters)',
@@ -1194,10 +1216,53 @@ async function sendHelp(message) {
       '`!news delete ID` — Delete an article',
       '`!penguintimes Title | Written version` — new issue (attach an image)',
       '`!penguintimes list` / `!penguintimes delete ID`'
-    ].join('\n'));
+    ]
+  }
+];
 
-  await message.reply({ embeds: [embed] });
+function helpView(sectionId, ownerId) {
+  const section = HELP_SECTIONS.find(item => item.id === sectionId) || HELP_SECTIONS[0];
+
+  const embed = new EmbedBuilder()
+    .setColor('#3498db')
+    .setTitle(`${section.emoji} ${section.name} Commands`)
+    .setDescription(section.commands.join('\n'))
+    .setFooter({ text: 'Club Penguin Wargrounds • Pick a section below' });
+
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`help_menu:${ownerId}`)
+    .setPlaceholder('Choose a section')
+    .addOptions(HELP_SECTIONS.map(item => ({
+      label: item.name,
+      value: item.id,
+      emoji: item.emoji,
+      default: item.id === section.id
+    })));
+
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] };
 }
+
+async function sendHelp(message) {
+  await message.reply(helpView('general', message.author.id));
+}
+
+client.on('interactionCreate', async interaction => {
+  try {
+    if (!interaction.isStringSelectMenu() || !interaction.customId.startsWith('help_menu:')) return;
+
+    const ownerId = interaction.customId.split(':')[1];
+    const view = helpView(interaction.values[0], ownerId);
+
+    // Other people get their own private copy, so the menu is not changed under its owner.
+    if (interaction.user.id !== ownerId) {
+      return await interaction.reply({ embeds: view.embeds, ephemeral: true });
+    }
+
+    await interaction.update(view);
+  } catch (error) {
+    logError('Help menu error', error);
+  }
+});
 
 /* =========================================
    SERVER LOGS
