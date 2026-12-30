@@ -8,7 +8,8 @@ const {
   ActivityType,
   ActionRowBuilder,
   ButtonBuilder,
-  ButtonStyle
+  ButtonStyle,
+  StringSelectMenuBuilder
 } = require('discord.js');
 
 const express = require('express');
@@ -18,6 +19,7 @@ const PREFIX = '!';
 const PORT = Number(process.env.PORT || 3000);
 
 const { bracketOf, winMatch, undoLast } = require('./bracket');
+const { createEconomy, COMMANDS: ECONOMY_COMMANDS } = require('./economy');
 const HEAD_OFFICER_ROLE_ID = process.env.HEAD_OFFICER_ROLE_ID || '1554986440302133268';
 const STAFF_ROLE_ID = process.env.STAFF_ROLE_ID || '1554986440302133268';
 const EDITOR_ROLE_ID = process.env.EDITOR_ROLE_ID || '1554994344560164865';
@@ -388,7 +390,7 @@ const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
   'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
-  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
+  'warn', 'kick', 'ban', 'announce', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab', ...ECONOMY_COMMANDS
 ]);
 
 // Sign-up guides, the same steps as the CPJ and CPAB pages on the website.
@@ -1120,81 +1122,132 @@ app.get('/api/news', async (_req, res) => {
    HELP COMMAND
 ========================================= */
 
-async function sendHelp(message) {
-  const embed = new EmbedBuilder()
-    .setColor('#3498db')
-    .setTitle('Club Penguin Wargrounds Commands')
-    .setDescription([
-      '**General**',
-      '`!help` — Show commands',
-      '`!rules` — View rules',
-      '`!invite` — Get invite link',
-      '`!cpj` — CPJ sign-up guide',
-      '`!cpab` — CPAB sign-up guide',
-      '`!statusreport` — View status',
-      '`!map` — View land ownership',
-      '`!states` — View state ownership',
-      '`!armies` — View armies',
-      '`!top10` — Army leaderboard',
-      '`!lastmonth` — Previous leaderboard',
-      '`!latestnews` — Recent news',
-      '',
-      '**Army Leaders**',
-      '`!invasion schedule "Army" "Target" "Date" "Time"`',
-      '',
-      '**Head Officers**',
-      '`!army register "Name" #HEX LeaderID DiscordLink`',
-      '`!army remove "Army Name"`',
-      '`!land add "Land Name" "Army Name"`',
-      '`!land remove "Land Name"`',
-      '`!points "Army Name" amount`',
-      '`!battle "Army Name" win|loss|tie`',
-      '`!tournament "Name" "Army 1" "Army 2"`',
-      '`!tournament add Name` then one `Army A vs Army B` per line — Post a bracket',
-      '`!tournament win "Name" "Army"` — Report a match winner (updates the live bracket)',
-      '`!tournament undo "Name"` — Take back the last match result',
-      '`!tournament delete "Name"` — Delete a tournament',
-      '`!tournament record "Name" "Winner" "Runner-up"`',
-      '`!invasion result "Army" "Target" won|lost`',
-      '`!war declare|end "Army 1" "Army 2"`',
-      '`!treaty sign "Army 1" "Army 2" "Terms"`',
-      '`!treaty end "Army 1" "Army 2"`',
-      '`!add event "Name" "Description" "Date" "Time" "Location"`',
-      '`!maintenance on|off [bot|site|both]`',
-      'Add `--force` to the end of a tournament, war or treaty command to use unregistered armies.',
-      '',
-      '**Staff**',
-      '`!clock in` / `!clock out` — Track your shift',
-      '`!stats [@user]` — View staff hours and points',
-      '`!review` / `!approve #` / `!deny #` — Check extra hours (higher-ups)',
-      '`!hour required` — Required hours this week',
-      '`!hour required split 6` / `all 2` / `@user 2` — Set hours (higher-ups)',
-      '`!excuse @user` / `!unexcuse @user` — Higher-ups',
-      '`!warn @user reason`',
-      '`!kick @user reason`',
-      '`!ban @user reason`',
-      '`!promote @user @role`',
-      '`!demote @user @role`',
-      '',
-      '`!jail @user reason` — Send someone to jail',
-      '`!unjail @user` — Release someone from jail',
-      '`!jail list` — See who is in jail',
-      '`!setupjail` — Set up jail (Head Officers, deletes itself)',
-      '',
-      '`!announce Title | message` — Post an announcement (Staff; add `--ping everyone` for Head Officers)',
-      '',
-      '**Editors**',
-      '`!news Title | Content`',
-      '`!news Title | Content --thumbnail https://image-link` — with a thumbnail',
-      '`!news Title | Content --tldr short summary` — add a TL;DR (up to 300 characters)',
-      '`!news tldr ID new summary` — change the TL;DR later (`none` removes it)',
-      '`!news Title | Content --tags war, treaty` — add tags (up to 5)',
-      '`!news tags ID war, treaty` — change tags later (`none` clears them)',
-      '`!news list` — Show recent articles with ID numbers',
-      '`!news delete ID` — Delete an article'
-    ].join('\n'));
+const HELP = {
+  general: ['🐧', 'General', [
+    '`!help` — Show commands',
+    '`!rules` — View rules',
+    '`!invite` — Get invite link',
+    '`!cpj` — CPJ sign-up guide',
+    '`!cpab` — CPAB sign-up guide',
+    '`!statusreport` — View status',
+    '`!map` — View land ownership',
+    '`!states` — View state ownership',
+    '`!armies` — View armies',
+    '`!top10` — Army leaderboard',
+    '`!lastmonth` — Previous leaderboard',
+    '`!latestnews` — Recent news'
+  ]],
+  wars: ['⚔️', 'Wars and Tournaments', [
+    '`!invasion schedule "Army" "Target" "Date" "Time"`',
+    '',
+    '`!battle "Army Name" win|loss|tie`',
+    '`!tournament "Name" "Army 1" "Army 2"`',
+    '`!tournament add Name` then one `Army A vs Army B` per line — Post a bracket',
+    '`!tournament win "Name" "Army"` — Report a match winner (updates the live bracket)',
+    '`!tournament undo "Name"` — Take back the last match result',
+    '`!tournament delete "Name"` — Delete a tournament',
+    '`!tournament record "Name" "Winner" "Runner-up"`',
+    '`!invasion result "Army" "Target" won|lost`',
+    '`!war declare|end "Army 1" "Army 2"`',
+    '`!treaty sign "Army 1" "Army 2" "Terms"`',
+    '`!treaty end "Army 1" "Army 2"`',
+    'Add `--force` to the end of a tournament, war or treaty command to use unregistered armies.'
+  ]],
+  armies: ['🛡️', 'Armies and Land', [
+    '`!army register "Name" #HEX LeaderID DiscordLink`',
+    '`!army remove "Army Name"`',
+    '`!land add "Land Name" "Army Name"`',
+    '`!land remove "Land Name"`',
+    '`!points "Army Name" amount`',
+    '`!add event "Name" "Description" "Date" "Time" "Location"`',
+    '`!maintenance on|off [bot|site|both]`'
+  ]],
+  economy: ['💰', 'Coins and Games', [
+    '`!balance` / `!daily` — Your War Coins',
+    '`!shop` / `!buy item` — Spend coins',
+    '`!blackjack bet` — Play the dealer',
+    '`!poker buy-in` — Five-card draw against players',
+    '`!bet war# 1|2 amount` — Back an army',
+    '',
+    'War Coins are free and have no cash value.'
+  ]],
+  loans: ['🏦', 'Loans', [
+    '`!loan amount` — Ask the banker (max 500)',
+    '`!repay amount` — Due in 7 days',
+    '',
+    'Late: games, bets and shop lock until paid. `!daily` still works.',
+    '300+ coins and 30+ days late is severe debt: staff review, then a possible server ban after a warning. Talk to staff to appeal.'
+  ]],
+  staff: ['🔧', 'Staff', [
+    '`!clock in` / `!clock out` — Track your shift',
+    '`!stats [@user]` — View staff hours and points',
+    '`!review` / `!approve #` / `!deny #` — Check extra hours (higher-ups)',
+    '`!hour required` — Required hours this week',
+    '`!hour required split 6` / `all 2` / `@user 2` — Set hours (higher-ups)',
+    '`!excuse @user` / `!unexcuse @user` — Higher-ups',
+    '`!announce Title | message` — Post an announcement (Staff; add `--ping everyone` for Head Officers)',
+    '',
+    '`!openwar Army A | Army B` — Open coin betting',
+    '`!closewar #` — Stop bets when the battle starts',
+    '`!winner # 1|2` — Pay out bets',
+    '`!reward @user coins` — Battle, win or MVP reward',
+    '`!loanwarn @user` — Warn about severe debt',
+    '`!loanban @user` / `!forgive @user` — Head Officers'
+  ]],
+  moderation: ['🔨', 'Moderation', [
+    '`!warn @user reason`',
+    '`!kick @user reason`',
+    '`!ban @user reason`',
+    '`!promote @user @role`',
+    '`!demote @user @role`',
+    '`!jail @user reason` — Send someone to jail',
+    '`!unjail @user` — Release someone from jail',
+    '`!jail list` — See who is in jail',
+    '`!setupjail` — Set up jail (Head Officers, deletes itself)'
+  ]],
+  editors: ['📰', 'Editors', [
+    '`!news Title | Content`',
+    '`!news Title | Content --thumbnail https://image-link` — with a thumbnail',
+    '`!news Title | Content --tldr short summary` — add a TL;DR (up to 300 characters)',
+    '`!news tldr ID new summary` — change the TL;DR later (`none` removes it)',
+    '`!news Title | Content --tags war, treaty` — add tags (up to 5)',
+    '`!news tags ID war, treaty` — change tags later (`none` clears them)',
+    '`!news list` — Show recent articles with ID numbers',
+    '`!news delete ID` — Delete an article'
+  ]],
+};
 
-  await message.reply({ embeds: [embed] });
+function helpEmbed(key) {
+  const embed = new EmbedBuilder().setColor('#3498db');
+  if (!key) {
+    return embed.setTitle('Club Penguin Wargrounds Commands').setDescription('Pick a section below.');
+  }
+  const [icon, name, lines] = HELP[key];
+  return embed.setTitle(`${icon} ${name}`).setDescription(lines.join('\n'));
+}
+
+async function sendHelp(message) {
+  const staffSections = ['staff', 'moderation'];
+  const keys = Object.keys(HELP).filter(key => !staffSections.includes(key) || isStaff(message.member));
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('help')
+    .setPlaceholder('Choose a section')
+    .addOptions(keys.map(key => ({ label: HELP[key][1], value: key, emoji: HELP[key][0] })));
+  const components = [new ActionRowBuilder().addComponents(menu)];
+  const sent = await message.reply({ embeds: [helpEmbed()], components });
+  const collector = sent.createMessageComponentCollector({ time: 120000 });
+
+  collector.on('collect', async i => {
+    try {
+      if (i.user.id !== message.author.id) {
+        return await i.reply({ content: 'Run `!help` to open your own menu.', ephemeral: true });
+      }
+      await i.update({ embeds: [helpEmbed(i.values[0])], components });
+    } catch (error) {
+      logError('Help menu error', error);
+    }
+  });
+  collector.on('end', () => sent.edit({ components: [] }).catch(() => {}));
 }
 
 /* =========================================
@@ -1523,6 +1576,12 @@ client.on('messageCreate', async message => {
       return await require('./quota').handleQuota({
         message, command, args, sql, isStaff, isHeadOfficer
       });
+    }
+
+    /* WAR COINS */
+
+    if (ECONOMY_COMMANDS.includes(command)) {
+      return await economy.handle(message, command, args, rawArgs);
     }
 
     /* HELP */
@@ -3482,6 +3541,7 @@ async function startBot() {
     console.log('[DATABASE] Connecting to Neon...');
 
     await loadDatabaseData();
+    await economy.setup();
 
     console.log('[DATABASE] Neon connected and data loaded.');
   } catch (error) {
@@ -3504,6 +3564,13 @@ client.once('ready', async () => {
   updateBotPresence();
 
   setInterval(updateBotPresence, 60 * 1000);
+
+  const checkLoans = () => economy
+    .reminders(process.env.STAFF_CHANNEL_ID || LOG_CHANNEL_ID)
+    .catch(error => logError('Loan reminder error', error));
+
+  checkLoans();
+  setInterval(checkLoans, 60 * 60 * 1000);
 
   try {
     await checkMonthlyReset();
@@ -3534,6 +3601,16 @@ process.on('unhandledRejection', error => {
 
 process.on('uncaughtException', error => {
   logError('Uncaught exception', error);
+});
+
+// War Coins, games and loans (see economy.js).
+const economy = createEconomy({
+  sql,
+  client,
+  isStaff,
+  isHeadOfficer,
+  logAction,
+  logError
 });
 
 // Bad word filter, spam jail and suspicious account jail (see safety.js).
