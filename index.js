@@ -147,6 +147,7 @@ function normalizeArmy(army = {}) {
     points: Math.max(0, Number(army.points ?? 1000)),
     land: Array.isArray(army.land) ? army.land : [],
     capital: typeof army.capital === 'string' ? army.capital : '',
+    capitalPoints: Math.max(0, Number(army.capitalPoints) || 0),
     color: typeof army.color === 'string' &&
       /^#[0-9a-fA-F]{6}$/.test(army.color)
       ? army.color
@@ -332,6 +333,20 @@ function armyListText() {
   ).join('\n');
 }
 
+// One capital point for each win. What they buy will be decided later.
+// Does nothing for armies that are not registered.
+function addCapitalPoints(name, amount = 1) {
+  const existing = findArmy(name);
+  if (!existing) return null;
+
+  armies[existing].capitalPoints = Math.max(
+    0,
+    Number(armies[existing].capitalPoints || 0) + amount
+  );
+
+  return existing;
+}
+
 function addArmyPoints(name, amount) {
   const existing = findArmy(name);
   if (!existing) return null;
@@ -402,7 +417,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'profile', 'trophy', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1154,6 +1169,7 @@ const HELP_SECTIONS = [
       '`!states` — View state ownership',
       '`!armies` — View armies',
       '`!capital` — View capitals',
+      '`!capitalpoints` — View capital points',
       '`!profile "Army"` — Army profile link',
       '`!top10` — Army leaderboard',
       '`!lastmonth` — Previous leaderboard',
@@ -1180,6 +1196,8 @@ const HELP_SECTIONS = [
       '`!army remove "Army Name"`',
       '`!land add "Land Name" "Army Name"`',
       '`!land remove "Land Name"`',
+      '`!capitalpoints add|remove "Army" 1`',
+      '`!war end "Army 1" "Army 2" "Winner"`',
       '`!trophy add "Army" "Trophy"` / `!trophy list "Army"` / `!trophy remove ID`',
       '`!points "Army Name" amount`',
       '`!battle "Army Name" win|loss|tie`',
@@ -1798,6 +1816,40 @@ client.on('messageCreate', async message => {
 
     if (command === 'trophy') {
       return await profiles.trophyCommand(message, args);
+    }
+
+    /* CAPITAL POINTS */
+
+    if (command === 'capitalpoints') {
+      const action = (args[0] || '').toLowerCase();
+
+      if (!action) {
+        const list = armyEntries()
+          .filter(([, army]) => army.capitalPoints)
+          .sort((a, b) => b[1].capitalPoints - a[1].capitalPoints)
+          .map(([name, army]) => `👑 **${name}** — ${army.capitalPoints}`)
+          .join('\n');
+
+        return message.reply((list || 'No army has capital points yet.').slice(0, 1900));
+      }
+
+      if (!isHeadOfficer(message.member)) {
+        return message.reply('Only Head Officers can change capital points.');
+      }
+
+      const name = findArmy(args[1]);
+      const amount = Number(args[2] || 1);
+
+      if (!['add', 'remove'].includes(action) || !name ||
+          !Number.isInteger(amount) || amount < 1 || amount > 1000) {
+        return message.reply('Use `!capitalpoints add "Army" 1` or `!capitalpoints remove "Army" 1`.');
+      }
+
+      addCapitalPoints(name, action === 'add' ? amount : -amount);
+      await saveArmies();
+      await logAction(message.guild, `${message.author.tag} used capitalpoints ${action} ${amount} on ${name}.`);
+
+      return message.reply(`👑 **${name}** now has ${armies[name].capitalPoints} capital points.`);
     }
 
     /* CAPITALS */
@@ -2726,6 +2778,7 @@ client.on('messageCreate', async message => {
         `;
 
         addArmyPoints(winnerName, 30);
+        addCapitalPoints(winnerName);
         addArmyPoints(runnerUpName, 15);
 
         await saveArmies();
@@ -2863,6 +2916,7 @@ client.on('messageCreate', async message => {
         if (!finished.length) return message.reply('That tournament is already finished.');
 
         addArmyPoints(result.winner, 30);
+        addCapitalPoints(result.winner);
         addArmyPoints(result.loser, 15);
         await saveArmies();
 
@@ -3218,19 +3272,49 @@ client.on('messageCreate', async message => {
           );
         }
 
-        await sql`
+        // Capturing a capital takes that piece and one other from the defender.
+        const defender = findArmy(map[target]);
+        const attacker = findArmy(armyName);
+        const capture = result === 'won' && defender && defender !== attacker &&
+          armies[defender].capital === target;
+        let taken = [];
+
+        if (capture) {
+          const others = findArmyLand(defender).filter(piece => piece !== target);
+          let extra = others[Math.floor(Math.random() * others.length)];
+
+          if (args[4]) {
+            extra = findLandPiece(args[4]);
+            if (!others.includes(extra)) {
+              return message.reply(`**${defender}** does not have that second piece of land.`);
+            }
+          }
+
+          taken = extra ? [target, extra] : [target];
+        }
+
+        const finished = await sql`
           UPDATE invasions
           SET result = ${result},
               status = 'completed'
-          WHERE id = ${invasion.id}
+          WHERE id = ${invasion.id} AND result IS NULL
+          RETURNING id
         `;
+
+        if (!finished.length) return message.reply('That invasion already has a result.');
+
+        // The winner of the fight earns a capital point, attacker or defender.
+        const winner = addCapitalPoints(result === 'won' ? attacker : defender);
+
+        if (taken.length) {
+          for (const piece of taken) map[piece] = attacker;
+          syncArmyLand();
+        }
 
         const amount = result === 'won' ? 15 : 0;
 
-        if (amount) {
-          addArmyPoints(armyName, amount);
-          await saveArmies();
-        }
+        if (amount) addArmyPoints(armyName, amount);
+        if (winner || amount) await saveArmies();
 
         await logAction(
           message.guild,
@@ -3238,7 +3322,9 @@ client.on('messageCreate', async message => {
         );
 
         return message.reply(
-          `Invasion result recorded: **${armyName}** ${result} against **${target}**. ${amount ? `+${amount} points.` : 'No points awarded.'}`
+          `Invasion result recorded: **${armyName}** ${result} against **${target}**. ${amount ? `+${amount} points.` : 'No points awarded.'}` +
+          (winner ? `\n👑 **${winner}** earned 1 capital point.` : '') +
+          (taken.length ? `\n🏰 Capital captured! **${attacker}** takes **${taken.join('** and **')}**.` : '')
         );
       }
 
@@ -3265,7 +3351,7 @@ client.on('messageCreate', async message => {
       const terms = args[3] || '';
 
       const usage = command === 'war'
-        ? 'Use `!war declare "Army 1" "Army 2"` or `!war end "Army 1" "Army 2"`.'
+        ? 'Use `!war declare "Army 1" "Army 2"` or `!war end "Army 1" "Army 2" "Winner"`.'
         : 'Use `!treaty sign "Army 1" "Army 2" "Terms"` or `!treaty end "Army 1" "Army 2"`.';
 
       if (![startAction, 'end'].includes(action)) {
@@ -3276,6 +3362,15 @@ client.on('messageCreate', async message => {
       if (action === 'end') {
         if (!args[1] || !args[2]) return message.reply(usage);
 
+        const typedWinner = command === 'war' ? String(args[3] || '').trim() : '';
+        const warWinner = [args[1], args[2]].find(
+          name => name.toLowerCase() === typedWinner.toLowerCase()
+        );
+
+        if (typedWinner && !warWinner) {
+          return message.reply('The winner must be one of the two armies in the war.');
+        }
+
         if (!await endDiplomacy(command, args[1], args[2])) {
           return message.reply(`No active ${command} between those armies.`);
         }
@@ -3285,8 +3380,12 @@ client.on('messageCreate', async message => {
           `${message.author.tag} ended the ${command} between ${args[1]} and ${args[2]}.`
         );
 
+        const awarded = warWinner ? addCapitalPoints(warWinner) : null;
+        if (awarded) await saveArmies();
+
         return message.reply(
-          `The ${command} between **${args[1]}** and **${args[2]}** has ended.`
+          `The ${command} between **${args[1]}** and **${args[2]}** has ended.` +
+          (awarded ? ` 👑 **${awarded}** won and earned 1 capital point.` : '')
         );
       }
 

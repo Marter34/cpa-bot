@@ -76,6 +76,7 @@ function setupProfiles(deps) {
       color: army.color,
       link: army.link,
       points: army.points,
+      capitalPoints: army.capitalPoints || 0,
       land,
       capital: army.capital || '',
       symbol: imagePath('symbol'),
