@@ -146,6 +146,7 @@ function normalizeArmy(army = {}) {
   return {
     points: Math.max(0, Number(army.points ?? 1000)),
     land: Array.isArray(army.land) ? army.land : [],
+    capital: typeof army.capital === 'string' ? army.capital : '',
     color: typeof army.color === 'string' &&
       /^#[0-9a-fA-F]{6}$/.test(army.color)
       ? army.color
@@ -246,7 +247,20 @@ function canUseBot(member) {
 function syncArmyLand() {
   for (const [name, army] of armyEntries()) {
     army.land = findArmyLand(name);
+
+    // One piece of land is the capital automatically. A capital that is
+    // lost is cleared, so it has to be set again.
+    if (army.land.length === 1) army.capital = army.land[0];
+    else if (!army.land.includes(army.capital)) army.capital = '';
   }
+}
+
+function getCapitals() {
+  return Object.fromEntries(
+    armyEntries()
+      .filter(([, army]) => army.capital)
+      .map(([name, army]) => [name, army.capital])
+  );
 }
 
 function getStateOwnership() {
@@ -295,7 +309,8 @@ function getMapResponse() {
         STATES[state].includes(name)
       )
     })),
-    map: { ...map }
+    map: { ...map },
+    capitals: getCapitals()
   };
 }
 
@@ -313,7 +328,7 @@ function armyListText() {
   if (!entries.length) return 'No armies are registered.';
 
   return entries.map(([name, army], index) =>
-    `**${index + 1}. ${name}** — ${army.points} points, ${findArmyLand(name).length} land pieces`
+    `**${index + 1}. ${name}** — ${army.points} points, ${findArmyLand(name).length} land pieces${army.capital ? `, capital: ${army.capital}` : ''}`
   ).join('\n');
 }
 
@@ -387,7 +402,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1008,6 +1023,7 @@ app.get('/api/armies', (_req, res) => {
       name,
       points: army.points,
       land: findArmyLand(name),
+      capital: army.capital || '',
       color: army.color,
       link: army.link,
       leaders: army.leaders,
@@ -1137,6 +1153,7 @@ const HELP_SECTIONS = [
       '`!map` — View land ownership',
       '`!states` — View state ownership',
       '`!armies` — View armies',
+      '`!capital` — View capitals',
       '`!top10` — Army leaderboard',
       '`!lastmonth` — Previous leaderboard',
       '`!latestnews` — Recent news'
@@ -1147,6 +1164,7 @@ const HELP_SECTIONS = [
     name: 'Army Leaders',
     emoji: '⚔️',
     commands: [
+      '`!capital "Army" "Land"` — Set your capital',
       '`!invasion schedule "Army" "Target" "Date" "Time"`'
     ]
   },
@@ -1731,7 +1749,7 @@ client.on('messageCreate', async message => {
             .setTitle('Club Penguin Wargrounds — Land Ownership')
             .setDescription(
               LAND_PIECES.map(piece =>
-                `**${piece}** — ${map[piece] || 'Freeland'}`
+                `**${piece}** — ${map[piece] || 'Freeland'}${armies[map[piece]]?.capital === piece ? ' 👑' : ''}`
               ).join('\n').slice(0, 4000)
             )
         ]
@@ -1766,6 +1784,46 @@ client.on('messageCreate', async message => {
             .setDescription(armyListText().slice(0, 4000))
         ]
       });
+    }
+
+    /* CAPITALS */
+
+    if (command === 'capital') {
+      if (!args.length) {
+        const list = Object.entries(getCapitals())
+          .map(([name, land]) => `👑 **${name}** — ${land}`)
+          .join('\n');
+
+        return message.reply(
+          (list || 'No capitals yet.').slice(0, 1800) +
+          '\n\nSet one with `!capital "Army Name" "Land Name"`.'
+        );
+      }
+
+      const name = findArmy(args[0]);
+      const piece = findLandPiece(args.slice(1).join(' '));
+
+      if (!name || !piece) {
+        return message.reply('Use `!capital "Army Name" "Land Name"`.');
+      }
+
+      const army = armies[name];
+      const isLeader = army.leaderId === message.author.id ||
+        army.leaders.includes(message.author.id);
+
+      if (!isLeader && !isHeadOfficer(message.member)) {
+        return message.reply('Only that army\'s leader or a Head Officer can set its capital.');
+      }
+
+      if (!findArmyLand(name).includes(piece)) {
+        return message.reply(`**${name}** does not own **${piece}**.`);
+      }
+
+      army.capital = piece;
+      await saveArmies();
+      await logAction(message.guild, `${message.author.tag} set ${name}'s capital to ${piece}.`);
+
+      return message.reply(`👑 **${piece}** is now the capital of **${name}**.`);
     }
 
     /* TOP 10 */
