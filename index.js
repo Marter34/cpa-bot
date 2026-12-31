@@ -402,7 +402,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'profile', 'trophy', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1154,6 +1154,7 @@ const HELP_SECTIONS = [
       '`!states` — View state ownership',
       '`!armies` — View armies',
       '`!capital` — View capitals',
+      '`!profile "Army"` — Army profile link',
       '`!top10` — Army leaderboard',
       '`!lastmonth` — Previous leaderboard',
       '`!latestnews` — Recent news'
@@ -1165,6 +1166,8 @@ const HELP_SECTIONS = [
     emoji: '⚔️',
     commands: [
       '`!capital "Army" "Land"` — Set your capital',
+      '`!profile symbol "Army"` / `!profile flag "Army"` — Attach an image',
+      '`!profile remove flag|symbol "Army"`',
       '`!invasion schedule "Army" "Target" "Date" "Time"`'
     ]
   },
@@ -1177,6 +1180,7 @@ const HELP_SECTIONS = [
       '`!army remove "Army Name"`',
       '`!land add "Land Name" "Army Name"`',
       '`!land remove "Land Name"`',
+      '`!trophy add "Army" "Trophy"` / `!trophy list "Army"` / `!trophy remove ID`',
       '`!points "Army Name" amount`',
       '`!battle "Army Name" win|loss|tie`',
       '`!tournament "Name" "Army 1" "Army 2"`',
@@ -1784,6 +1788,16 @@ client.on('messageCreate', async message => {
             .setDescription(armyListText().slice(0, 4000))
         ]
       });
+    }
+
+    /* ARMY PROFILES */
+
+    if (command === 'profile') {
+      return await profiles.profileCommand(message, args);
+    }
+
+    if (command === 'trophy') {
+      return await profiles.trophyCommand(message, args);
     }
 
     /* CAPITALS */
@@ -3697,6 +3711,22 @@ const penguinTimes = require('./penguintimes').setupPenguinTimes({
   isEditor,
   logAction,
   logError
+});
+
+// Army profile pages and trophies (see profiles.js).
+const profiles = require('./profiles').setupProfiles({
+  app,
+  sql,
+  getArmies: () => armies,
+  findArmy,
+  findArmyLand,
+  isHeadOfficer,
+  getScheduledInvasions,
+  getActiveDiplomacy,
+  siteAddress: SITE_ADDRESS,
+  logAction,
+  logError,
+  isReady: () => databaseReady
 });
 
 startBot().catch(error => {
