@@ -1833,6 +1833,23 @@ client.on('messageCreate', async message => {
         return message.reply(`**${name}** does not own **${piece}**.`);
       }
 
+      // A capital under invasion is locked until the result is recorded.
+      if (army.capital && army.capital !== piece) {
+        const underAttack = await sql`
+          SELECT id FROM invasions
+          WHERE LOWER(target) = LOWER(${army.capital})
+            AND status = 'approved'
+            AND result IS NULL
+          LIMIT 1
+        `;
+
+        if (underAttack.length) {
+          return message.reply(
+            `**${army.capital}** is under invasion, so **${name}** cannot change its capital until the result is recorded.`
+          );
+        }
+      }
+
       army.capital = piece;
       await saveArmies();
       await logAction(message.guild, `${message.author.tag} set ${name}'s capital to ${piece}.`);
