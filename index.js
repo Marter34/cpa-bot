@@ -417,7 +417,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1182,6 +1182,7 @@ const HELP_SECTIONS = [
     emoji: '⚔️',
     commands: [
       '`!capital "Army" "Land"` — Set your capital',
+      '`!toptenreport` — Send your top ten report',
       '`!profile symbol "Army"` / `!profile flag "Army"` — Attach an image',
       '`!profile remove flag|symbol "Army"`',
       '`!invasion schedule "Army" "Target" "Date" "Time"`'
@@ -1806,6 +1807,12 @@ client.on('messageCreate', async message => {
             .setDescription(armyListText().slice(0, 4000))
         ]
       });
+    }
+
+    /* TOP TEN REPORTS */
+
+    if (command === 'toptenreport') {
+      return await topTenReport.handle(message, args);
     }
 
     /* ARMY PROFILES */
@@ -3843,6 +3850,15 @@ const profiles = require('./profiles').setupProfiles({
   logAction,
   logError,
   isReady: () => databaseReady
+});
+
+// Army leaders' top ten reports (see toptenreport.js).
+const topTenReport = require('./toptenreport').setupTopTenReport({
+  getArmies: () => armies,
+  findArmy,
+  isHeadOfficer,
+  logAction,
+  logError
 });
 
 startBot().catch(error => {
