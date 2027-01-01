@@ -3854,6 +3854,10 @@ const profiles = require('./profiles').setupProfiles({
 
 // Army leaders' top ten reports (see toptenreport.js).
 const topTenReport = require('./toptenreport').setupTopTenReport({
+  client,
+  sql,
+  isStaff,
+  reviewChannelId: process.env.TOP_TEN_REVIEW_CHANNEL_ID,
   getArmies: () => armies,
   findArmy,
   isHeadOfficer,
