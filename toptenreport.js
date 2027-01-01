@@ -139,7 +139,7 @@ function buildEmbeds(army, color, author, { events, stats }) {
 }
 
 function setupTopTenReport({
-  client, sql, getArmies, findArmy, isHeadOfficer, isStaff, reviewChannelId, logAction, logError
+  client, sql, getArmies, findArmy, isHeadOfficer, isStaff, addScore, reviewChannelId, logAction, logError
 }) {
   const open = new Set();
   let tableReady;
@@ -252,6 +252,13 @@ function setupTopTenReport({
     let result = approved
       ? `✅ **Report #${id} for ${report.army} approved:** **${points} points**`
       : `❌ **Report #${id} for ${report.army} was rejected.** Fix it and run \`!toptenreport\` again.`;
+
+    // Approved scores count toward !top10 and the Rankings page.
+    if (approved) {
+      result += await addScore(report.army, points)
+        ? '\nAdded to the army rankings.'
+        : '\nNot added to the rankings: that army is no longer registered.';
+    }
 
     if (cheaters > 1) result += `\n${cheaters} cheaters: -${penalty(cheaters)} points.`;
     if (cheaters === 1) result += '\n1 cheater: no points off. Staff need to ban that player.';

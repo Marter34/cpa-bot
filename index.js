@@ -3857,6 +3857,11 @@ const topTenReport = require('./toptenreport').setupTopTenReport({
   client,
   sql,
   isStaff,
+  addScore: async (army, points) => {
+    if (!addArmyPoints(army, points)) return false;
+    await saveArmies();
+    return true;
+  },
   reviewChannelId: process.env.TOP_TEN_REVIEW_CHANNEL_ID,
   getArmies: () => armies,
   findArmy,
