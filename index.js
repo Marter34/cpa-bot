@@ -417,7 +417,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1169,6 +1169,9 @@ const HELP_SECTIONS = [
       '`!states` — View state ownership',
       '`!armies` — View armies',
       '`!capital` — View capitals',
+      '`!daily` / `!balance` — Collect and check coins',
+      '`!shop` / `!buy item` — Spend coins',
+      '`!halloffame` — View the Hall of Fame',
       '`!capitalpoints` — View capital points',
       '`!profile "Army"` — Army profile link',
       '`!top10` — Army leaderboard',
@@ -1183,6 +1186,7 @@ const HELP_SECTIONS = [
     commands: [
       '`!capital "Army" "Land"` — Set your capital',
       '`!toptenreport` — Send your top ten report',
+      '`!claim "Event" @members` — Event coins (attach proof)',
       '`!profile symbol "Army"` / `!profile flag "Army"` — Attach an image',
       '`!profile remove flag|symbol "Army"`',
       '`!invasion schedule "Army" "Target" "Date" "Time"`'
@@ -1199,6 +1203,7 @@ const HELP_SECTIONS = [
       '`!land remove "Land Name"`',
       '`!capitalpoints add|remove "Army" 1`',
       '`!war end "Army 1" "Army 2" "Winner"`',
+      '`!coins add|remove @member 25 "Reason"`',
       '`!trophy add "Army" "Trophy"` / `!trophy list "Army"` / `!trophy remove ID`',
       '`!points "Army Name" amount`',
       '`!battle "Army Name" win|loss|tie`',
@@ -1807,6 +1812,12 @@ client.on('messageCreate', async message => {
             .setDescription(armyListText().slice(0, 4000))
         ]
       });
+    }
+
+    /* SHOP AND COINS (see shop.js) */
+
+    if (['shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame'].includes(command)) {
+      return await shop.handle(command, message, args);
     }
 
     /* TOP TEN REPORTS */
@@ -3866,6 +3877,18 @@ const topTenReport = require('./toptenreport').setupTopTenReport({
   getArmies: () => armies,
   findArmy,
   isHeadOfficer,
+  logAction,
+  logError
+});
+
+// Coins and the shop (see shop.js).
+const shop = require('./shop').setupShop({
+  client,
+  sql,
+  isStaff,
+  isHeadOfficer,
+  getArmies: () => armies,
+  reviewChannelId: process.env.SHOP_REVIEW_CHANNEL_ID,
   logAction,
   logError
 });
