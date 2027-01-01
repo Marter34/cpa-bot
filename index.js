@@ -417,7 +417,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'hof', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1204,6 +1204,7 @@ const HELP_SECTIONS = [
       '`!capitalpoints add|remove "Army" 1`',
       '`!war end "Army 1" "Army 2" "Winner"`',
       '`!coins add|remove @member 25 "Reason"`',
+      '`!hof add` / `!hof list` / `!hof remove ID`',
       '`!trophy add "Army" "Trophy"` / `!trophy list "Army"` / `!trophy remove ID`',
       '`!points "Army Name" amount`',
       '`!battle "Army Name" win|loss|tie`',
@@ -1816,7 +1817,7 @@ client.on('messageCreate', async message => {
 
     /* SHOP AND COINS (see shop.js) */
 
-    if (['shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame'].includes(command)) {
+    if (['shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'hof'].includes(command)) {
       return await shop.handle(command, message, args);
     }
 
