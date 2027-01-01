@@ -3883,6 +3883,7 @@ const topTenReport = require('./toptenreport').setupTopTenReport({
 
 // Coins and the shop (see shop.js).
 const shop = require('./shop').setupShop({
+  app,
   client,
   sql,
   isStaff,

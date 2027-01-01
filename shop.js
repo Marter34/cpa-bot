@@ -16,7 +16,7 @@ const ITEMS = {
 
 const NO_PINGS = { parse: [] };
 
-function setupShop({ client, sql, isStaff, isHeadOfficer, getArmies, reviewChannelId, logAction, logError }) {
+function setupShop({ app, client, sql, isStaff, isHeadOfficer, getArmies, reviewChannelId, logAction, logError }) {
   let tableReady;
 
   function ensureTables() {
@@ -75,6 +75,21 @@ function setupShop({ client, sql, isStaff, isHeadOfficer, getArmies, reviewChann
       )]
     });
   }
+
+  // Names staff have marked Done, for the website's Hall of Fame page.
+  app.get('/api/hall-of-fame', async (_req, res) => {
+    try {
+      await ensureTables();
+      const rows = await sql`
+        SELECT details AS name FROM shop_orders
+        WHERE item = 'halloffame' AND status = 'done' ORDER BY id LIMIT 500
+      `;
+      res.json({ success: true, names: rows.map(row => row.name) });
+    } catch (error) {
+      logError('Hall of Fame API error', error);
+      res.status(500).json({ success: false, error: 'Could not load the Hall of Fame.' });
+    }
+  });
 
   async function handle(command, message, args) {
     await ensureTables();
