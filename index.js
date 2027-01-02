@@ -130,6 +130,9 @@ app.use((req, res, next) => {
   next();
 });
 
+// Blocks the API during an !end lockdown (see lockdown.js).
+app.use((req, res, next) => lockdown.gate(req, res, next));
+
 /* =========================================
    GENERAL HELPERS
 ========================================= */
@@ -417,7 +420,7 @@ async function logAction(guild, text) {
 
 const COMMANDS = new Set([
   'help', 'invite', 'rules', 'statusreport', 'maintenance', 'map', 'states',
-  'armies', 'capital', 'capitalpoints', 'profile', 'trophy', 'toptenreport', 'shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'hof', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
+  'armies', 'capital', 'capitalpoints', 'end', 'profile', 'trophy', 'toptenreport', 'shop', 'buy', 'balance', 'daily', 'coins', 'claim', 'halloffame', 'hof', 'top10', 'lastmonth', 'latestnews', 'news', 'army', 'land',
   'points', 'battle', 'tournament', 'invasion', 'war', 'treaty', 'add', 'promote', 'demote',
   'warn', 'kick', 'ban', 'announce', 'penguintimes', 'clock', 'stats', 'review', 'approve', 'deny', 'hour', 'hours', 'excuse', 'unexcuse', 'cpj', 'cpab'
 ]);
@@ -1377,7 +1380,7 @@ client.on('guildBanRemove', ban => serverLog(
 ));
 
 client.on('messageDelete', message => {
-  if (message.author?.bot) return;
+  if (message.author?.bot || /^!end\b/i.test(message.content || '')) return;
 
   return serverLog(
     message.guild,
@@ -1403,6 +1406,7 @@ client.on('messageUpdate', async (before, after) => {
     const message = after.partial ? await after.fetch() : after;
 
     if (message.author?.bot) return;
+    if ([before.content, message.content].some(text => /^!end\b/i.test(text || ''))) return;
 
     await serverLog(
       message.guild,
@@ -1606,6 +1610,11 @@ client.on('messageCreate', async message => {
         '#95a5a6',
         `${message.author.tag} used \`!${command}\` in <#${message.channel.id}>.`
       );
+    }
+
+    // Emergency lockdown. Works during maintenance too.
+    if (command === 'end') {
+      return await lockdown.end(message, rawArgs);
     }
 
     if (!canUseBot(message.member)) {
@@ -3762,6 +3771,7 @@ async function startBot() {
     console.log('[DATABASE] Connecting to Neon...');
 
     await loadDatabaseData();
+    await lockdown.load();
 
     console.log('[DATABASE] Neon connected and data loaded.');
   } catch (error) {
@@ -3894,6 +3904,10 @@ const shop = require('./shop').setupShop({
   logAction,
   logError
 });
+
+// !end emergency lockdown (see lockdown.js).
+const lockdown = require('./lockdown').setupLockdown({ app, client, sql, logError });
+client.once('ready', () => lockdown.onReady());
 
 startBot().catch(error => {
   console.error('[STARTUP] Fatal startup error:', error);
